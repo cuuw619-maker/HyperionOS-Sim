@@ -6,17 +6,23 @@ import android.view.MotionEvent
 /**
  * Базовая сцена движка: рисует в общий [Surface], обновляется кадрами,
  * получает касания и системный «назад».
+ *
+ * Сцена может жить до `bind` (её создают в Activity и настраивают до
+ * показа), поэтому все обращения к хосту безопасны: до привязки размеры
+ * нулевые, а `requestFrame` ничего не делает.
  */
 abstract class Scene {
 
     lateinit var host: SceneHost
         internal set
 
+    val isAttached: Boolean get() = ::host.isInitialized
+
     val density: Density get() = host.density
     val theme: Theme get() = host.theme
     val context: Context get() = host.context
-    val width: Int get() = host.width
-    val height: Int get() = host.height
+    val width: Int get() = if (isAttached) host.width else 0
+    val height: Int get() = if (isAttached) host.height else 0
 
     open fun onAttach() = Unit
 
@@ -35,7 +41,7 @@ abstract class Scene {
 
     /** Просит у хоста ещё один кадр. Вызывается каждой анимацией, пока она идёт. */
     fun requestFrame() {
-        host.requestFrame()
+        if (isAttached) host.requestFrame()
     }
 
     internal fun bind(newHost: SceneHost) {

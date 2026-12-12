@@ -33,7 +33,7 @@
 
 ## Сборка
 
-AGP 8.7.3, Kotlin 2.0.21, minSdk 26, targetSdk 35, версия 0.3.0.
+AGP 8.7.3, Kotlin 2.0.21, minSdk 26, targetSdk 35, версия 0.3.1.
 
 ```bash
 ./gradlew assembleDebug      # app/build/outputs/apk/debug/app-debug.apk

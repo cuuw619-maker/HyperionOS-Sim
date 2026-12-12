@@ -70,9 +70,13 @@ class MainActivity : Activity() {
 
         val homeScene = HomeScene { openStorageSettings() }
         home = homeScene
-        homeScene.setStorageGranted(hasResourceAccess())
         frame.setFrameImage(AssetStore.phoneFrame())
+        // Сначала старт: он привязывает сцену к хосту и грузит ресурсы.
+        // Только после этого сцене можно сообщать про доступ — до привязки
+        // её ширина и высота ещё неизвестны.
         host.start(homeScene)
+        lastAccess = hasResourceAccess()
+        homeScene.setStorageGranted(lastAccess)
 
         setContentView(root)
         // Скрывать системные панели можно только после setContentView: до него
