@@ -258,7 +258,10 @@ class AppDrawerScene(startProgress: Float) : Scene() {
                     }
                     dragging = false
                 } else if (pressed != null) {
-                    host.push(AppScene(pressed!!.app))
+                    val target = pressed!!
+                    val origin = RectF(target.icon)
+                    origin.offset(0f, panelTop())
+                    host.push(AppScene(target.app, origin))
                 }
 
                 pressed = null

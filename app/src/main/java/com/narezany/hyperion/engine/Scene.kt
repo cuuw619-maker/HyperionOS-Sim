@@ -24,6 +24,12 @@ abstract class Scene {
     val width: Int get() = if (isAttached) host.width else 0
     val height: Int get() = if (isAttached) host.height else 0
 
+    /**
+     * true — сцена закрыла собой весь экран, и всё, что под ней, можно
+     * не рисовать. Экономит кадр, когда приложение открыто.
+     */
+    open val isOpaque: Boolean get() = false
+
     open fun onAttach() = Unit
 
     open fun onDetach() = Unit

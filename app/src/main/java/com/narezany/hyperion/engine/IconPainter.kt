@@ -46,6 +46,27 @@ object IconPainter {
         surface.bitmapAt(icon, target.left, target.top)
     }
 
+    /**
+     * Готовая иконка нужного размера как битмап: её можно растягивать
+     * в анимации через [Surface.bitmapInRect], не плодя кэш на каждый кадр.
+     */
+    fun iconBitmap(
+        density: Density,
+        size: Int,
+        slug: String,
+        label: String,
+        bitmap: Bitmap?,
+        colorTop: Int,
+        colorBottom: Int,
+    ): Bitmap {
+        val edge = size.coerceAtLeast(1)
+        val key = "$slug|$edge"
+        cache.get(key)?.let { return it }
+        val icon = render(density, edge, label, bitmap, colorTop, colorBottom)
+        cache.put(key, icon)
+        return icon
+    }
+
     private fun render(
         density: Density,
         size: Int,

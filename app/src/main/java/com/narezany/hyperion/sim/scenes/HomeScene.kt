@@ -402,7 +402,7 @@ class HomeScene(
                     pager.to(target, 340f, 34f)
                     draggingPage = false
                 } else if (pendingTap != null) {
-                    openApp(pendingTap!!.app)
+                    openApp(pendingTap!!)
                 } else if (!moved && !storageGranted && permissionRect.contains(event.x, event.y)) {
                     onRequestPermission()
                 }
@@ -431,8 +431,9 @@ class HomeScene(
         else -> value
     }
 
-    private fun openApp(app: SimApp) {
-        host.push(AppScene(app))
+    private fun openApp(target: Target) {
+        // Передаём место иконки: приложение «вырастает» именно из него.
+        host.push(AppScene(target.app, RectF(target.icon)))
     }
 
     private fun openDrawer(progress: Float) {

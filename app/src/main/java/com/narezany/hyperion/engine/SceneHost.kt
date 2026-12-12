@@ -95,8 +95,20 @@ class SceneHost @JvmOverloads constructor(
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         surface.begin(canvas)
-        for (index in stack.indices) {
-            stack[index].draw(surface)
+        // Сцены под непрозрачной верхней не рисуем: они всё равно не видны.
+        var from = 0
+        var index = stack.size - 1
+        while (index >= 0) {
+            if (stack[index].isOpaque) {
+                from = index
+                break
+            }
+            index--
+        }
+        var draw = from
+        while (draw < stack.size) {
+            stack[draw].draw(surface)
+            draw++
         }
     }
 

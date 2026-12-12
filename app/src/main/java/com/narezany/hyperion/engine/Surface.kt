@@ -204,6 +204,19 @@ class Surface(val density: Density) {
         fill.alpha = 255
     }
 
+    /**
+     * Растягивает готовый битмап в [dst]. Нужен анимациям вроде «иконка
+     * вырастает в экран»: рисуется один битмап максимального размера,
+     * а не десятки версий под каждый промежуточный кадр.
+     */
+    fun bitmapInRect(bitmap: Bitmap, dst: RectF, alpha: Int = 255) {
+        fill.alpha = alpha
+        fill.style = Paint.Style.FILL
+        fill.shader = null
+        canvas.drawBitmap(bitmap, null, dst, fill)
+        fill.alpha = 255
+    }
+
     // --- Текст ----------------------------------------------------------
 
     fun text(
