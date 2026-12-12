@@ -29,6 +29,7 @@ import com.narezany.hyperion.sim.scenes.HomeScene
 class MainActivity : Activity() {
 
     private lateinit var host: SceneHost
+    private lateinit var frame: DeviceFrame
     private var home: HomeScene? = null
     private var requestedStoragePermission = false
     private var lastAccess = false
@@ -50,7 +51,7 @@ class MainActivity : Activity() {
         }
 
         host = SceneHost(this).apply { theme = Theme.dark }
-        val frame = DeviceFrame(this)
+        frame = DeviceFrame(this)
         frame.addView(
             host,
             FrameLayout.LayoutParams(
@@ -70,6 +71,7 @@ class MainActivity : Activity() {
         val homeScene = HomeScene { openStorageSettings() }
         home = homeScene
         homeScene.setStorageGranted(hasResourceAccess())
+        frame.setFrameImage(AssetStore.phoneFrame())
         host.start(homeScene)
 
         setContentView(root)
@@ -87,6 +89,7 @@ class MainActivity : Activity() {
         if (access != lastAccess) {
             lastAccess = access
             AssetStore.refresh()
+            frame.setFrameImage(AssetStore.phoneFrame())
             home?.refreshAssets()
         }
         home?.setStorageGranted(access)
@@ -113,6 +116,7 @@ class MainActivity : Activity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQUEST_STORAGE) {
             AssetStore.refresh()
+            frame.setFrameImage(AssetStore.phoneFrame())
             home?.refreshAssets()
             home?.setStorageGranted(hasResourceAccess())
         }

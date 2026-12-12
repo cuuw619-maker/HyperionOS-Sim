@@ -89,7 +89,7 @@ class SceneHost @JvmOverloads constructor(
 
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
-        for (scene in stack.toList()) scene.onSizeChanged(w, h)
+        for (index in stack.indices) stack[index].onSizeChanged(w, h)
     }
 
     override fun onDraw(canvas: Canvas) {
@@ -122,8 +122,11 @@ class SceneHost @JvmOverloads constructor(
 
     private fun onFrame(dt: Float) {
         frameRequested = false
-        val scenes = stack.toList()
-        for (scene in scenes) scene.update(dt)
+        var index = 0
+        while (index < stack.size) {
+            stack[index].update(dt)
+            index++
+        }
         if (frameRequested) invalidate() else ticker.stop()
     }
 }

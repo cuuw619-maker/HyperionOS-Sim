@@ -19,12 +19,15 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
- * Рабочий стол: обои, две страницы иконок, док, точки, полоса жестов.
+ * Рабочий стол: обои, страницы иконок, док, точки, полоса жестов.
  *
  * Жесты:
  *  - горизонтальный свайп по сетке — смена страницы;
  *  - свайп вверх от полосы жестов (или тап по ней) — шторка приложений;
  *  - тап по иконке — открыть приложение.
+ *
+ * В кадре нет ни одного обращения к файлам: иконки кэшированы, фон
+ * нарисован в битмап один раз, подписи обрезаны заранее.
  */
 class HomeScene(
     private val onRequestPermission: () -> Unit,
@@ -41,11 +44,14 @@ class HomeScene(
     private var storageGranted = true
 
     private lateinit var statusBar: StatusBar
-    private lateinit var icons: IconPainter
 
-    private val pageTargets = ArrayList<ArrayList<Target>>()
+    private val pages = ArrayList<ArrayList<Target>>()
     private val dockTargets = ArrayList<Target>()
     private val permissionRect = RectF()
+    private val dockRect = RectF()
+
+    private val labelCache = HashMap<String, String>()
+    private val pressedIcon = RectF()
 
     private var downX = 0f
     private var downY = 0f
@@ -60,20 +66,12 @@ class HomeScene(
 
     override fun onAttach() {
         statusBar = StatusBar(density)
-        icons = IconPainter(density)
         wallpaper = AssetStore.wallpaper()
+        rebuild()
     }
 
     override fun onSizeChanged(width: Int, height: Int) {
-        layoutPages(width)
-        layoutDock(width, height)
-        val dockTop = height - density.dp(62f) - density.dp(88f)
-        permissionRect.set(
-            density.dp(18f),
-            dockTop - density.dp(68f),
-            width - density.dp(18f),
-            dockTop - density.dp(14f),
-        )
+        layoutAll(width, height)
     }
 
     /** Приложение сообщает, выдан ли доступ к общей памяти. */
@@ -83,10 +81,19 @@ class HomeScene(
         refreshAssets()
     }
 
-    /** Перечитать обои (после выдачи доступа или смены файлов). */
+    /** Перечитать обои и иконки (после доступа или смены файлов в HyperionOS). */
     fun refreshAssets() {
+        AssetStore.refresh()
+        IconPainter.clear()
+        Backdrop.invalidate()
+        labelCache.clear()
         wallpaper = AssetStore.wallpaper()
+        rebuild()
         requestFrame()
+    }
+
+    private fun rebuild() {
+        if (width > 0 && height > 0) layoutAll(width, height)
     }
 
     override fun update(dt: Float) {
@@ -98,8 +105,6 @@ class HomeScene(
         val h = height.toFloat()
 
         Backdrop.draw(surface, wallpaper, w, h)
-        Backdrop.topShade(surface, w, density.dp(170f))
-        Backdrop.bottomShade(surface, w, h, density.dp(290f))
 
         SystemStatus.refresh(context)
         statusBar.draw(surface, w, density.dp(46f), SystemStatus.state)
@@ -109,24 +114,22 @@ class HomeScene(
         drawDock(surface)
         drawGestureBar(surface, w, h)
         if (!storageGranted) drawPermissionCard(surface)
+        if (storageGranted && pages.isEmpty()) drawEmptyState(surface, w, h)
     }
 
     // --- Отрисовка ------------------------------------------------------
 
     private fun drawPages(surface: Surface, width: Float) {
         val canvas = surface.raw
-        val save = canvas.save()
-        canvas.translate(-pager.value * width, 0f)
-        for ((index, targets) in pageTargets.withIndex()) {
-            canvas.save()
-            canvas.translate(index * width, 0f)
+        for ((index, targets) in pages.withIndex()) {
+            val offset = (index - pager.value) * width
+            if (offset <= -width || offset >= width) continue
+            val save = canvas.save()
+            canvas.translate(offset, 0f)
             for (target in targets) drawTarget(surface, target, 11f)
-            canvas.restore()
+            canvas.restoreToCount(save)
         }
-        canvas.restoreToCount(save)
     }
-
-    private val pressedIcon = RectF()
 
     private fun drawTarget(surface: Surface, target: Target, labelSize: Float) {
         val icon = if (target === pressed) {
@@ -136,31 +139,33 @@ class HomeScene(
         } else {
             target.icon
         }
-        icons.paint(
+        IconPainter.paint(
             surface,
             icon,
+            target.app.slug,
             target.app.label,
             AssetStore.icon(target.app.slug),
             target.app.colorTop,
             target.app.colorBottom,
         )
-        val label = surface.ellipsize(
-            target.app.label,
-            target.cell.width() - density.dp(4f),
-            density.sp(labelSize),
-        )
+        val size = density.sp(labelSize)
+        val maxWidth = target.cell.width() - density.dp(4f)
+        val key = "${target.app.slug}|${maxWidth.toInt()}"
+        val label = labelCache.getOrPut(key) {
+            surface.ellipsize(target.app.label, maxWidth, size)
+        }
         surface.textCentered(
             label,
             icon.centerX(),
             icon.bottom + density.dp(13f),
-            density.sp(labelSize),
+            size,
             0xFFFFFFFF.toInt(),
             shadow = 0xAA000000.toInt(),
         )
     }
 
     private fun drawDots(surface: Surface, width: Float, height: Float) {
-        val count = pageTargets.size
+        val count = pages.size
         if (count <= 1) return
         val radius = density.dp(2.6f)
         val gap = density.dp(9f)
@@ -177,9 +182,9 @@ class HomeScene(
     }
 
     private fun drawDock(surface: Surface) {
-        val rect = dockRect
-        surface.roundRect(rect, density.dp(30f), 0x2BFFFFFF)
-        surface.strokeRoundRect(rect, density.dp(30f), density.dp(1f), 0x24FFFFFF)
+        if (dockTargets.isEmpty()) return
+        surface.roundRect(dockRect, density.dp(30f), 0x2BFFFFFF)
+        surface.strokeRoundRect(dockRect, density.dp(30f), density.dp(1f), 0x24FFFFFF)
         for (target in dockTargets) drawTarget(surface, target, 10f)
     }
 
@@ -201,12 +206,12 @@ class HomeScene(
 
     private fun drawPermissionCard(surface: Surface) {
         val rect = permissionRect
-        surface.roundRect(rect, density.dp(16f), 0xF214161C.toInt())
-        surface.strokeRoundRect(rect, density.dp(16f), density.dp(1f), Colors.withAlpha(theme.accent, 0.45f))
+        surface.roundRect(rect, density.dp(18f), 0xE614161C.toInt())
+        surface.strokeRoundRect(rect, density.dp(18f), density.dp(1f), Colors.withAlpha(theme.accent, 0.45f))
         surface.text(
-            "Нет доступа к ресурсам",
+            "Нет доступа к иконкам и обоям",
             rect.left + density.dp(16f),
-            rect.top + density.dp(23f),
+            rect.top + density.dp(24f),
             density.sp(12.5f),
             theme.textPrimary,
             bold = true,
@@ -214,27 +219,64 @@ class HomeScene(
         surface.text(
             "Нажмите, чтобы разрешить",
             rect.left + density.dp(16f),
-            rect.top + density.dp(40f),
+            rect.top + density.dp(42f),
             density.sp(11f),
+            theme.textSecondary,
+        )
+    }
+
+    private fun drawEmptyState(surface: Surface, width: Float, height: Float) {
+        val centerY = height * 0.45f
+        surface.textCentered(
+            "Иконок нет",
+            width / 2f,
+            centerY,
+            density.sp(17f),
+            theme.textPrimary,
+            bold = true,
+        )
+        surface.textCentered(
+            "HyperionOS/App_Icon/<тема>/",
+            width / 2f,
+            centerY + density.dp(24f),
+            density.sp(11.5f),
+            theme.textSecondary,
+        )
+        surface.textCentered(
+            "положи PNG — появятся приложения",
+            width / 2f,
+            centerY + density.dp(42f),
+            density.sp(11.5f),
             theme.textSecondary,
         )
     }
 
     // --- Раскладка ------------------------------------------------------
 
-    private val dockRect = RectF()
+    private fun layoutAll(width: Int, height: Int) {
+        layoutPages(width)
+        layoutDock(width, height)
+        val dockTop = height - density.dp(62f) - density.dp(88f)
+        permissionRect.set(
+            density.dp(18f),
+            dockTop - density.dp(72f),
+            width - density.dp(18f),
+            dockTop - density.dp(16f),
+        )
+    }
 
     private fun layoutPages(width: Int) {
-        pageTargets.clear()
         val side = density.dp(8f)
-        val top = density.dp(62f)
-        val rowHeight = density.dp(94f)
-        val iconSize = density.dp(56f)
+        val top = density.dp(64f)
+        val rowHeight = density.dp(96f)
+        val iconSize = density.dp(58f)
         val cellWidth = (width - side * 2f) / 4f
+        val installed = Apps.installed()
 
-        for (apps in Apps.pages) {
-            val targets = ArrayList<Target>(apps.size)
-            for ((index, app) in apps.withIndex()) {
+        pages.clear()
+        installed.chunked(PAGE_CAPACITY).forEach { chunk ->
+            val targets = ArrayList<Target>(chunk.size)
+            for ((index, app) in chunk.withIndex()) {
                 val column = index % 4
                 val row = index / 4
                 val cellLeft = side + column * cellWidth
@@ -243,12 +285,20 @@ class HomeScene(
                 targets.add(
                     Target(
                         app,
-                        RectF(cellLeft, cellTop, cellLeft + cellWidth, cellTop + density.dp(86f)),
-                        RectF(iconLeft, cellTop + density.dp(3f), iconLeft + iconSize, cellTop + density.dp(3f) + iconSize),
+                        RectF(cellLeft, cellTop, cellLeft + cellWidth, cellTop + density.dp(88f)),
+                        RectF(
+                            iconLeft,
+                            cellTop + density.dp(3f),
+                            iconLeft + iconSize,
+                            cellTop + density.dp(3f) + iconSize,
+                        ),
                     ),
                 )
             }
-            pageTargets.add(targets)
+            pages.add(targets)
+        }
+        if (pager.value > (pages.size - 1).coerceAtLeast(0).toFloat()) {
+            pager.snap((pages.size - 1).coerceAtLeast(0).toFloat())
         }
     }
 
@@ -256,16 +306,25 @@ class HomeScene(
         dockTargets.clear()
         val top = height - density.dp(62f) - density.dp(88f)
         dockRect.set(density.dp(20f), top, width - density.dp(20f), top + density.dp(88f))
-        val cellWidth = dockRect.width() / Apps.dock.size
+
+        val installed = Apps.installed().take(Apps.DOCK_SIZE)
+        if (installed.isEmpty()) return
+
+        val cellWidth = dockRect.width() / installed.size
         val iconSize = density.dp(46f)
-        for ((index, app) in Apps.dock.withIndex()) {
+        for ((index, app) in installed.withIndex()) {
             val cellLeft = dockRect.left + cellWidth * index
             val iconLeft = cellLeft + (cellWidth - iconSize) / 2f
             dockTargets.add(
                 Target(
                     app,
                     RectF(cellLeft, dockRect.top, cellLeft + cellWidth, dockRect.bottom),
-                    RectF(iconLeft, dockRect.top + density.dp(9f), iconLeft + iconSize, dockRect.top + density.dp(9f) + iconSize),
+                    RectF(
+                        iconLeft,
+                        dockRect.top + density.dp(9f),
+                        iconLeft + iconSize,
+                        dockRect.top + density.dp(9f) + iconSize,
+                    ),
                 ),
             )
         }
@@ -302,12 +361,12 @@ class HomeScene(
                 if (drawerMode) {
                     drawerDrag = (-dy / density.dp(220f)).coerceIn(0f, 1f)
                 } else {
-                    if (!draggingPage && abs(dx) > density.dp(8f) && abs(dx) > abs(dy)) {
+                    if (!draggingPage && pages.size > 1 && abs(dx) > density.dp(8f) && abs(dx) > abs(dy)) {
                         draggingPage = true
                         pagerStart = pager.value
                     }
                     if (draggingPage) {
-                        pager.snap(rubber(pagerStart - dx / width, (pageTargets.size - 1).toFloat()))
+                        pager.snap(rubber(pagerStart - dx / width, (pages.size - 1).toFloat()))
                     }
                 }
                 requestFrame()
@@ -328,15 +387,13 @@ class HomeScene(
                 velocity = null
 
                 if (drawerMode) {
-                    if (drawerDrag > 0.25f || vy < -700f) {
-                        openDrawer(drawerDrag)
-                    } else if (!moved) {
-                        openDrawer(0f)
+                    if (drawerDrag > 0.25f || vy < -700f || !moved) {
+                        openDrawer(if (!moved) 0f else drawerDrag)
                     }
                     drawerMode = false
                     drawerDrag = 0f
                 } else if (draggingPage) {
-                    val maxPage = (pageTargets.size - 1).toFloat()
+                    val maxPage = (pages.size - 1).coerceAtLeast(0).toFloat()
                     val target = when {
                         vx < -450f -> pager.value + 0.9f
                         vx > 450f -> pager.value - 0.9f
@@ -361,10 +418,11 @@ class HomeScene(
 
     private fun findTap(x: Float, y: Float): Target? {
         dockTargets.firstOrNull { it.cell.contains(x, y) }?.let { return it }
-        val page = pager.value.roundToInt().coerceIn(0, pageTargets.size - 1)
+        if (pages.isEmpty()) return null
+        val page = pager.value.roundToInt().coerceIn(0, pages.size - 1)
         if (abs(pager.value - page) > 0.08f) return null
         val localX = x + (pager.value - page) * width
-        return pageTargets[page].firstOrNull { it.cell.contains(localX, y) }
+        return pages[page].firstOrNull { it.cell.contains(localX, y) }
     }
 
     private fun rubber(value: Float, max: Float): Float = when {
@@ -379,5 +437,9 @@ class HomeScene(
 
     private fun openDrawer(progress: Float) {
         host.push(AppDrawerScene(progress.coerceIn(0f, 1f)))
+    }
+
+    private companion object {
+        const val PAGE_CAPACITY = 12
     }
 }

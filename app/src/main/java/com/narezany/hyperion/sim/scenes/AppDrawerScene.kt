@@ -15,10 +15,15 @@ import com.narezany.hyperion.sim.data.AssetStore
 import com.narezany.hyperion.sim.data.SimApp
 import com.narezany.hyperion.sim.data.SystemStatus
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.min
 
 /**
  * Шторка со всеми приложениями. Выезжает снизу (в том числе продолжает
  * жест с рабочего стола), закрывается свайпом вниз или жестом от края.
+ *
+ * Список и раскладка считаются один раз на открытие; в кадре — только
+ * `drawBitmap` из кэша иконок.
  */
 class AppDrawerScene(startProgress: Float) : Scene() {
 
@@ -30,25 +35,25 @@ class AppDrawerScene(startProgress: Float) : Scene() {
 
     private val panel = Spring(startProgress.coerceIn(0f, 1f))
     private lateinit var statusBar: StatusBar
-    private lateinit var icons: IconPainter
     private lateinit var edgeBack: EdgeBackGesture
 
     private val targets = ArrayList<Target>()
     private val panelRect = RectF()
     private val edgeRect = RectF()
     private val iconRect = RectF()
+    private val labelCache = HashMap<String, String>()
 
     private var dismissing = false
     private var popped = false
     private var dragging = false
     private var pressed: Target? = null
+    private var appCount = 0
     private var downX = 0f
     private var downY = 0f
     private var velocity: VelocityTracker? = null
 
     override fun onAttach() {
         statusBar = StatusBar(density)
-        icons = IconPainter(density)
         edgeBack = EdgeBackGesture(density)
         panel.to(1f, 380f, 36f)
         requestFrame()
@@ -63,21 +68,27 @@ class AppDrawerScene(startProgress: Float) : Scene() {
     }
 
     override fun onSizeChanged(width: Int, height: Int) {
-        layoutGrid(width)
+        layoutGrid(width, height)
     }
 
     private fun panelTop(): Float =
         height + density.dp(40f) - panel.value * (height + density.dp(40f) - density.dp(8f))
 
-    private fun layoutGrid(width: Int) {
+    private fun layoutGrid(width: Int, height: Int) {
         targets.clear()
+        val apps = Apps.installed()
+        appCount = apps.size
+        if (apps.isEmpty()) return
+
         val side = density.dp(14f)
         val cellWidth = (width - side * 2f) / 4f
-        val cellHeight = density.dp(92f)
-        val iconSize = density.dp(52f)
-        val gridTop = density.dp(86f)
+        val gridTop = density.dp(96f)
+        val available = height - gridTop - density.dp(36f)
+        val rows = ceil(apps.size / 4f).toInt().coerceAtLeast(1)
+        val cellHeight = min(density.dp(92f), available / rows)
+        val iconSize = min(density.dp(52f), cellHeight - density.dp(30f)).coerceAtLeast(density.dp(30f))
 
-        for ((index, app) in Apps.all.withIndex()) {
+        for ((index, app) in apps.withIndex()) {
             val column = index % 4
             val row = index / 4
             val cellLeft = side + column * cellWidth
@@ -87,7 +98,12 @@ class AppDrawerScene(startProgress: Float) : Scene() {
                 Target(
                     app,
                     RectF(cellLeft, cellTop, cellLeft + cellWidth, cellTop + cellHeight),
-                    RectF(iconLeft, cellTop + density.dp(2f), iconLeft + iconSize, cellTop + density.dp(2f) + iconSize),
+                    RectF(
+                        iconLeft,
+                        cellTop + density.dp(2f),
+                        iconLeft + iconSize,
+                        cellTop + density.dp(2f) + iconSize,
+                    ),
                 ),
             )
         }
@@ -120,7 +136,7 @@ class AppDrawerScene(startProgress: Float) : Scene() {
             bold = true,
         )
         surface.text(
-            Apps.all.size.toString(),
+            appCount.toString(),
             w - density.dp(24f),
             top + density.dp(55f),
             density.sp(13f),
@@ -133,31 +149,42 @@ class AppDrawerScene(startProgress: Float) : Scene() {
 
         // Сетка приложений.
         for (target in targets) {
-            val icon = iconRect
-            icon.set(target.icon)
-            icon.offset(0f, top)
+            iconRect.set(target.icon)
+            iconRect.offset(0f, top)
             if (target === pressed) {
-                icon.inset(icon.width() * 0.05f, icon.height() * 0.05f)
+                iconRect.inset(iconRect.width() * 0.05f, iconRect.height() * 0.05f)
             }
-            icons.paint(
+            IconPainter.paint(
                 surface,
-                icon,
+                iconRect,
+                target.app.slug,
                 target.app.label,
                 AssetStore.icon(target.app.slug),
                 target.app.colorTop,
                 target.app.colorBottom,
             )
-            val label = surface.ellipsize(
-                target.app.label,
-                target.cell.width() - density.dp(4f),
-                density.sp(10.5f),
-            )
+            val size = density.sp(10.5f)
+            val maxWidth = target.cell.width() - density.dp(4f)
+            val key = "${target.app.slug}|${maxWidth.toInt()}"
+            val label = labelCache.getOrPut(key) {
+                surface.ellipsize(target.app.label, maxWidth, size)
+            }
             surface.textCentered(
                 label,
-                icon.centerX(),
-                icon.bottom + density.dp(12f),
-                density.sp(10.5f),
+                iconRect.centerX(),
+                iconRect.bottom + density.dp(12f),
+                size,
                 0xFFFFFFFF.toInt(),
+            )
+        }
+
+        if (targets.isEmpty()) {
+            surface.textCentered(
+                "Иконок нет",
+                w / 2f,
+                top + density.dp(200f),
+                density.sp(15f),
+                theme.textSecondary,
             )
         }
 

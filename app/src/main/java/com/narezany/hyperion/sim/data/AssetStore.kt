@@ -5,19 +5,19 @@ import android.graphics.BitmapFactory
 import android.os.Environment
 import android.util.Log
 import android.util.LruCache
+import com.narezany.hyperion.engine.FrameGeometry
 import java.io.File
 
 /**
- * Доступ к ресурсам симуляции.
+ * Ресурсы симуляции из /storage/emulated/0/HyperionOS:
  *
- * Ожидаемая структура:
+ *   wallpaper/<тема>/<имя>.jpg      — обои (берётся случайная из темы)
+ *   App_Icon/<тема>/<имя>.png       — иконки; из них же строится список приложений
+ *   phoneFrame/<имя>.png           — готовый корпус телефона (если подходит)
  *
- * /storage/emulated/0/HyperionOS/
- *   wallpaper/<тема>/<картинка>   — обои
- *   App_Icon/<тема>/<slug>.png    — иконки
- *   phoneFrame/                   — задел под рамку
- *
- * Если файлов нет, движок рисует заглушки, приложение не падает.
+ * Каталоги индексируются один раз: в кадре не должно быть ни одного
+ * обращения к файловой системе. Если файлов нет — возвращается null,
+ * движок рисует заглушки.
  */
 object AssetStore {
 
@@ -25,11 +25,50 @@ object AssetStore {
     private const val DEFAULT_ROOT = "/storage/emulated/0/HyperionOS"
     private val IMAGE_EXTENSIONS = setOf("png", "webp", "jpg", "jpeg")
 
-    private val iconCache = object : LruCache<String, Bitmap>(8 * 1024 * 1024) {
+    /** Порядок, в котором приложения попадают на рабочий стол. */
+    private val PREFERRED = listOf(
+        "phone", "messages", "camera", "browser", "gallery", "settings",
+        "clock", "calculator", "files", "music", "notes", "calendar",
+        "weather", "maps", "mail", "store", "games", "compass",
+        "recorder", "translate", "books", "health", "wallet", "podcasts",
+    )
+
+    private val LABELS = mapOf(
+        "phone" to "Телефон",
+        "messages" to "Сообщения",
+        "camera" to "Камера",
+        "browser" to "Браузер",
+        "gallery" to "Галерея",
+        "settings" to "Настройки",
+        "clock" to "Часы",
+        "calculator" to "Калькулятор",
+        "files" to "Файлы",
+        "music" to "Музыка",
+        "notes" to "Заметки",
+        "calendar" to "Календарь",
+        "weather" to "Погода",
+        "maps" to "Карты",
+        "mail" to "Почта",
+        "store" to "Магазин",
+        "games" to "Игры",
+        "compass" to "Компас",
+        "recorder" to "Диктофон",
+        "translate" to "Переводчик",
+        "books" to "Книги",
+        "health" to "Здоровье",
+        "wallet" to "Кошелёк",
+        "podcasts" to "Подкасты",
+    )
+
+    private val iconCache = object : LruCache<String, Bitmap>(12 * 1024 * 1024) {
         override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
     }
+
+    private var iconIndex: Map<String, File>? = null
     private var wallpaperBitmap: Bitmap? = null
     private var wallpaperLoaded = false
+    private var frameBitmap: Bitmap? = null
+    private var frameLoaded = false
 
     val root: File
         get() {
@@ -41,50 +80,60 @@ object AssetStore {
     fun canReadResources(): Boolean =
         runCatching { root.isDirectory && root.canRead() }.getOrDefault(false)
 
-    /** Сбрасывает кэш, чтобы подхватить новые обои и иконки. */
+    /** Сбрасывает кэши, чтобы подхватить новые иконки, обои и рамку. */
     fun refresh() {
         iconCache.evictAll()
+        iconIndex = null
         wallpaperBitmap = null
         wallpaperLoaded = false
+        frameBitmap = null
+        frameLoaded = false
     }
 
-    /** Обои: первая картинка из wallpaper/<тема>/ (тема с «hyper» в названии — в приоритете). */
-    fun wallpaper(): Bitmap? {
-        if (wallpaperLoaded) return wallpaperBitmap
-        wallpaperLoaded = true
-        val file = wallpaperFile()
-        if (file == null) {
-            Log.d(TAG, "wallpaper: картинок нет в ${root.absolutePath}/wallpaper")
-            return null
-        }
-        wallpaperBitmap = decode(file, 1080)
-        Log.d(TAG, "wallpaper: ${file.absolutePath}")
-        return wallpaperBitmap
+    // --- Приложения -----------------------------------------------------
+
+    /** Все приложения, для которых нашлась иконка, в порядке [PREFERRED]. */
+    fun iconSlugs(): List<String> {
+        val index = index()
+        if (index.isEmpty()) return emptyList()
+        val ordered = ArrayList<String>(index.size)
+        for (slug in PREFERRED) if (index.containsKey(slug)) ordered.add(slug)
+        for (slug in index.keys) if (!ordered.contains(slug)) ordered.add(slug)
+        return ordered
     }
 
-    /** Иконка приложения по slug, либо null (движок нарисует заглушку). */
+    fun label(slug: String): String =
+        LABELS[slug] ?: slug.replaceFirstChar { it.uppercaseChar() }
+
     fun icon(slug: String): Bitmap? {
         val key = slug.lowercase()
         iconCache.get(key)?.let { return it }
-        val bitmap = iconFile(key)?.let { decode(it, 320) }
-        if (bitmap != null) iconCache.put(key, bitmap)
+        val file = index()[key] ?: return null
+        val bitmap = decode(file, 320) ?: return null
+        iconCache.put(key, bitmap)
         return bitmap
     }
 
-    private fun iconFile(slug: String): File? {
+    private fun index(): Map<String, File> {
+        iconIndex?.let { return it }
         val iconRoot = File(root, "App_Icon")
+        val result = LinkedHashMap<String, File>()
         for (dir in themes(iconRoot)) {
-            images(dir).firstOrNull { matches(it, slug) }?.let { return it }
+            for (file in images(dir)) {
+                val slug = slugOf(file)
+                if (slug.isNotEmpty() && !result.containsKey(slug)) result[slug] = file
+            }
         }
-        return images(iconRoot).firstOrNull { matches(it, slug) }
+        iconIndex = result
+        Log.d(TAG, "иконок найдено: ${result.size} (${result.keys.joinToString()})")
+        return result
     }
 
-    private fun matches(file: File, slug: String): Boolean {
-        val name = file.nameWithoutExtension.lowercase()
-        return name == slug || name == "ic_$slug" || name == "${slug}_icon"
-    }
+    // --- Обои -----------------------------------------------------------
 
-    private fun wallpaperFile(): File? {
+    fun wallpaper(): Bitmap? {
+        if (wallpaperLoaded) return wallpaperBitmap
+        wallpaperLoaded = true
         val wallpaperRoot = File(root, "wallpaper")
         val dirs = directories(wallpaperRoot)
         val preferred = dirs.firstOrNull { it.name.lowercase().contains("hyper") }
@@ -92,10 +141,58 @@ object AssetStore {
             if (preferred != null) add(preferred)
             addAll(dirs.filter { it != preferred })
         }
-        for (dir in ordered) {
-            images(dir).firstOrNull()?.let { return it }
+        val candidates = ArrayList<File>()
+        for (dir in ordered) candidates.addAll(images(dir))
+        candidates.addAll(images(wallpaperRoot))
+        if (candidates.isEmpty()) {
+            Log.d(TAG, "обоев нет в ${wallpaperRoot.absolutePath}")
+            return null
         }
-        return images(wallpaperRoot).firstOrNull()
+        val file = candidates.random()
+        wallpaperBitmap = decode(file, 1080)
+        Log.d(TAG, "обои: ${file.absolutePath}")
+        return wallpaperBitmap
+    }
+
+    // --- Корпус ---------------------------------------------------------
+
+    /**
+     * Картинка корпуса из phoneFrame/, у которой внутри есть тёмный экран.
+     * Картинки без экрана (логотипы, камера) пропускаются.
+     */
+    fun phoneFrame(): Bitmap? {
+        if (frameLoaded) return frameBitmap
+        frameLoaded = true
+        val dir = File(root, "phoneFrame")
+        val files = images(dir).sortedWith(
+            compareBy<File> { frameRank(it.name) }.thenBy { it.name.lowercase() },
+        )
+        for (file in files) {
+            val bitmap = decode(file, 1400) ?: continue
+            if (FrameGeometry.screenRect(bitmap) != null) {
+                frameBitmap = bitmap
+                Log.d(TAG, "корпус: ${file.absolutePath} ${bitmap.width}x${bitmap.height}")
+                return bitmap
+            }
+            Log.d(TAG, "корпус ${file.name} не подошёл: экран не найден")
+        }
+        return null
+    }
+
+    private fun frameRank(name: String): Int = when {
+        name.contains("frame", ignoreCase = true) -> 0
+        name.contains("cam", ignoreCase = true) -> 9
+        else -> 1
+    }
+
+    // --- Файлы ----------------------------------------------------------
+
+    fun slugOf(file: File): String {
+        var name = file.nameWithoutExtension.lowercase()
+        if (name.startsWith("ic_")) name = name.substring(3)
+        if (name.endsWith("_icon")) name = name.dropLast(5)
+        if (name.endsWith("_ic")) name = name.dropLast(3)
+        return name.trim()
     }
 
     private fun themes(iconRoot: File): List<File> =

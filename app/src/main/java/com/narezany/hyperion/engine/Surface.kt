@@ -193,6 +193,17 @@ class Surface(val density: Density) {
         canvas.restoreToCount(save)
     }
 
+    // --- Готовые растры --------------------------------------------------
+
+    /** Кладёт битмап как есть, без масштабирования: для вещей, которые уже нарисованы под нужный размер. */
+    fun bitmapAt(bitmap: Bitmap, left: Float, top: Float, alpha: Int = 255) {
+        fill.alpha = alpha
+        fill.style = Paint.Style.FILL
+        fill.shader = null
+        canvas.drawBitmap(bitmap, left, top, fill)
+        fill.alpha = 255
+    }
+
     // --- Текст ----------------------------------------------------------
 
     fun text(

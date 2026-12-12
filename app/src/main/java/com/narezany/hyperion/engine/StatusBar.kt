@@ -22,6 +22,9 @@ class StatusBar(private val density: Density) {
     private val barsRect = RectF()
     private val bolt = Path()
 
+    private val wifiRadii = floatArrayOf(density.dp(4f), density.dp(7.4f), density.dp(10.8f))
+    private val barHeights = floatArrayOf(3.5f, 5.5f, 7.5f, 9.5f)
+
     fun draw(surface: Surface, width: Float, height: Float, state: StatusState) {
         val padding = density.dp(22f)
         val centerY = height / 2f
@@ -74,7 +77,7 @@ class StatusBar(private val density: Density) {
         val wifiRadius = density.dp(10f)
         val wifiCenterX = batteryLeft - density.dp(8f) - wifiRadius
         val wifiBaseY = centerY + density.dp(4f)
-        for (radius in floatArrayOf(density.dp(4f), density.dp(7.4f), density.dp(10.8f))) {
+        for (radius in wifiRadii) {
             wifiArc.set(wifiCenterX - radius, wifiBaseY - radius, wifiCenterX + radius, wifiBaseY + radius)
             surface.arc(wifiArc, 225f, 90f, density.dp(1.5f), 0xFFFFFFFF.toInt())
         }
@@ -84,7 +87,7 @@ class StatusBar(private val density: Density) {
         val barGap = density.dp(2.4f)
         val barsRight = wifiCenterX - density.dp(10.8f) - density.dp(7f)
         val barsBottom = centerY + density.dp(6.5f)
-        val heights = floatArrayOf(3.5f, 5.5f, 7.5f, 9.5f)
+        val heights = barHeights
         var barLeft = barsRight - (barWidth * heights.size + barGap * (heights.size - 1))
         for (barHeight in heights) {
             barsRect.set(
