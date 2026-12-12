@@ -46,6 +46,7 @@ class DeviceFrame @JvmOverloads constructor(
     private val screenOutline = Path()
 
     private var frameImage: Bitmap? = null
+    private var screenRatios: RectF? = null
     private var chrome: Bitmap? = null
     private var chromeWidth = 0
     private var chromeHeight = 0
@@ -68,10 +69,11 @@ class DeviceFrame @JvmOverloads constructor(
         }
     }
 
-    /** Готовый корпус из phoneFrame/; null — рисовать корпус самим. */
-    fun setFrameImage(bitmap: Bitmap?) {
-        if (frameImage === bitmap) return
+    /** Готовый корпус; null — рисовать корпус самим. [screen] — область экрана в долях картинки. */
+    fun setFrameImage(bitmap: Bitmap?, screen: RectF? = null) {
+        if (frameImage === bitmap && screenRatios == screen) return
         frameImage = bitmap
+        screenRatios = if (screen == null) null else RectF(screen)
         chrome = null
         screenPath.reset()
         requestLayout()
@@ -126,7 +128,7 @@ class DeviceFrame @JvmOverloads constructor(
     private fun updateScreenRect(width: Float, height: Float) {
         val image = frameImage
         if (image != null) {
-            val ratios = FrameGeometry.screenRect(image)
+            val ratios = screenRatios ?: FrameGeometry.screenRect(image)
             if (ratios != null) {
                 screenRect.set(
                     ratios.left * width,
@@ -165,7 +167,12 @@ class DeviceFrame @JvmOverloads constructor(
 
         val image = frameImage
         if (image != null) {
-            surface.bitmapAt(image, 0f, 0f)
+            // Картинка корпуса растягивается на весь вид и обрезается
+            // по его скруглению — так её прозрачные углы не мешают.
+            val save = canvas.save()
+            canvas.clipPath(bodyPath)
+            surface.bitmapInRect(image, bodyRect)
+            canvas.restoreToCount(save)
             return
         }
 
@@ -210,7 +217,8 @@ class DeviceFrame @JvmOverloads constructor(
 
         surface.begin(canvas)
         surface.strokePath(screenPath, density.dp(0.8f), 0x1FFFFFFF)
-        drawFrontCamera(surface)
+        // На картинке корпуса камера уже нарисована — свою не рисуем.
+        if (frameImage == null) drawFrontCamera(surface)
     }
 
     private fun drawSideButtons(surface: Surface, w: Float, h: Float) {

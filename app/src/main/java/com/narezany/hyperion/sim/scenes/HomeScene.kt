@@ -29,9 +29,7 @@ import kotlin.math.roundToInt
  * В кадре нет ни одного обращения к файлам: иконки кэшированы, фон
  * нарисован в битмап один раз, подписи обрезаны заранее.
  */
-class HomeScene(
-    private val onRequestPermission: () -> Unit,
-) : Scene() {
+class HomeScene : Scene() {
 
     private class Target(
         val app: SimApp,
@@ -41,13 +39,11 @@ class HomeScene(
 
     private val pager = Spring(0f)
     private var wallpaper: Bitmap? = null
-    private var storageGranted = true
 
     private lateinit var statusBar: StatusBar
 
     private val pages = ArrayList<ArrayList<Target>>()
     private val dockTargets = ArrayList<Target>()
-    private val permissionRect = RectF()
     private val dockRect = RectF()
 
     private val labelCache = HashMap<String, String>()
@@ -74,24 +70,6 @@ class HomeScene(
         layoutAll(width, height)
     }
 
-    /** Приложение сообщает, выдан ли доступ к общей памяти. */
-    fun setStorageGranted(granted: Boolean) {
-        if (storageGranted == granted) return
-        storageGranted = granted
-        refreshAssets()
-    }
-
-    /** Перечитать обои и иконки (после доступа или смены файлов в HyperionOS). */
-    fun refreshAssets() {
-        AssetStore.refresh()
-        IconPainter.clear()
-        Backdrop.invalidate()
-        labelCache.clear()
-        wallpaper = AssetStore.wallpaper()
-        rebuild()
-        requestFrame()
-    }
-
     private fun rebuild() {
         if (width > 0 && height > 0) layoutAll(width, height)
     }
@@ -113,8 +91,6 @@ class HomeScene(
         drawDots(surface, w, h)
         drawDock(surface)
         drawGestureBar(surface, w, h)
-        if (!storageGranted) drawPermissionCard(surface)
-        if (storageGranted && pages.isEmpty()) drawEmptyState(surface, w, h)
     }
 
     // --- Отрисовка ------------------------------------------------------
@@ -204,65 +180,11 @@ class HomeScene(
         )
     }
 
-    private fun drawPermissionCard(surface: Surface) {
-        val rect = permissionRect
-        surface.roundRect(rect, density.dp(18f), 0xE614161C.toInt())
-        surface.strokeRoundRect(rect, density.dp(18f), density.dp(1f), Colors.withAlpha(theme.accent, 0.45f))
-        surface.text(
-            "Нет доступа к иконкам и обоям",
-            rect.left + density.dp(16f),
-            rect.top + density.dp(24f),
-            density.sp(12.5f),
-            theme.textPrimary,
-            bold = true,
-        )
-        surface.text(
-            "Нажмите, чтобы разрешить",
-            rect.left + density.dp(16f),
-            rect.top + density.dp(42f),
-            density.sp(11f),
-            theme.textSecondary,
-        )
-    }
-
-    private fun drawEmptyState(surface: Surface, width: Float, height: Float) {
-        val centerY = height * 0.45f
-        surface.textCentered(
-            "Иконок нет",
-            width / 2f,
-            centerY,
-            density.sp(17f),
-            theme.textPrimary,
-            bold = true,
-        )
-        surface.textCentered(
-            "HyperionOS/App_Icon/<тема>/",
-            width / 2f,
-            centerY + density.dp(24f),
-            density.sp(11.5f),
-            theme.textSecondary,
-        )
-        surface.textCentered(
-            "положи PNG — появятся приложения",
-            width / 2f,
-            centerY + density.dp(42f),
-            density.sp(11.5f),
-            theme.textSecondary,
-        )
-    }
-
     // --- Раскладка ------------------------------------------------------
 
     private fun layoutAll(width: Int, height: Int) {
         layoutPages(width)
         layoutDock(width, height)
-        val dockTop = height - density.dp(62f) - density.dp(88f)
-        permissionRect.set(
-            density.dp(18f),
-            dockTop - density.dp(72f),
-            width - density.dp(18f),
-            dockTop - density.dp(16f),
-        )
     }
 
     private fun layoutPages(width: Int) {
@@ -403,8 +325,6 @@ class HomeScene(
                     draggingPage = false
                 } else if (pendingTap != null) {
                     openApp(pendingTap!!)
-                } else if (!moved && !storageGranted && permissionRect.contains(event.x, event.y)) {
-                    onRequestPermission()
                 }
 
                 pendingTap = null

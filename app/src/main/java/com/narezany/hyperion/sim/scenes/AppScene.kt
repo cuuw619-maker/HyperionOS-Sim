@@ -16,18 +16,17 @@ import com.narezany.hyperion.engine.Surface
 import com.narezany.hyperion.sim.data.AssetStore
 import com.narezany.hyperion.sim.data.SimApp
 import com.narezany.hyperion.sim.data.SystemStatus
-import kotlin.math.min
+import com.narezany.hyperion.sim.ui.AppContent
 
 /**
- * Экран приложения — на весь экран и на однотонном непрозрачном фоне.
+ * Экран приложения.
  *
- * Открытие: иконка, по которой нажали, растягивается со своего места
- * на рабочем столе в большую иконку на экране приложения, фон проявляется
- * следом. Закрытие — то же самое в обратную сторону, иконка уезжает
- * обратно на рабочий стол.
+ * Переход один и непрерывный: окно приложения растёт прямо из иконки,
+ * по которой нажали, — иконка на мгновение остаётся сверху, а под ней
+ * разворачивается интерфейс. Назад всё сжимается обратно в иконку.
  *
- * Закрыть можно кнопкой, системным «назад», свайпом от края и полосой
- * жестов внизу: тянешь её вверх — приложение закрывается.
+ * Содержимое у каждого приложения своё ([AppContent]), фон — один цвет,
+ * без обоев и без прозрачности.
  */
 class AppScene(
     private val app: SimApp,
@@ -52,13 +51,11 @@ class AppScene(
     private val originRect = RectF()
     private var hasOrigin = false
 
+    private val windowRect = RectF()
     private val backButton = RectF()
-    private val iconRect = RectF()
-    private val morphRect = RectF()
-    private val cardRect = RectF()
-    private val rowRect = RectF()
-    private val edgeRect = RectF()
+    private val contentArea = RectF()
     private val barTouch = RectF()
+    private val edgeRect = RectF()
 
     init {
         val start = origin
@@ -68,13 +65,13 @@ class AppScene(
         }
     }
 
-    /** Пока экран полностью перекрыт приложением, рабочий стол под ним не рисуем. */
-    override val isOpaque: Boolean get() = progress.value >= 0.995f && !closing
+    /** Пока приложение открыто, рабочий стол под ним не рисуется. */
+    override val isOpaque: Boolean get() = progress.value >= 0.999f && !closing
 
     override fun onAttach() {
         statusBar = StatusBar(density)
         edgeBack = EdgeBackGesture(density)
-        progress.to(1f, 300f, 27f)
+        progress.to(1f, 300f, 33f)
         requestFrame()
     }
 
@@ -90,13 +87,7 @@ class AppScene(
             density.dp(56f) + buttonSize,
         )
 
-        val iconSize = min(w * 0.26f, density.dp(104f))
-        val iconTop = h * 0.22f
-        iconRect.set(w / 2f - iconSize / 2f, iconTop, w / 2f + iconSize / 2f, iconTop + iconSize)
-
         if (!hasOrigin) {
-            // Запасной старт, если сцену открыли не с рабочего стола:
-            // иконка вырастает снизу по центру.
             originRect.set(
                 w / 2f - density.dp(24f),
                 h - density.dp(96f),
@@ -105,21 +96,19 @@ class AppScene(
             )
         }
 
-        val cardTop = h * 0.55f
-        cardRect.set(
-            density.dp(20f),
-            cardTop,
-            w - density.dp(20f),
-            h - density.dp(86f),
+        contentArea.set(
+            density.dp(12f),
+            density.dp(104f),
+            w - density.dp(12f),
+            h - density.dp(36f),
         )
+        barTouch.set(w / 2f - density.dp(95f), h - density.dp(62f), w / 2f + density.dp(95f), h)
 
-        barTouch.set(w / 2f - density.dp(90f), h - density.dp(58f), w / 2f + density.dp(90f), h)
-
-        // Иконка рисуется один раз в максимальном размере, а в анимации
-        // просто растягивается — никаких новых битмапов на каждый кадр.
+        // Иконка рисуется один раз крупно и дальше только масштабируется:
+        // в кадре анимации ни одного нового битмапа.
         iconBitmap = IconPainter.iconBitmap(
             density,
-            iconRect.width().toInt(),
+            density.dp(140f).toInt(),
             app.slug,
             app.label,
             AssetStore.icon(app.slug),
@@ -142,68 +131,48 @@ class AppScene(
     override fun draw(surface: Surface) {
         val w = width.toFloat()
         val h = height.toFloat()
-        val p = progress.value.coerceIn(0f, 1f)
+        val t = Ease.smooth(progress.value.coerceIn(0f, 1f))
 
-        // Фон: один цвет, без обоев и без оттенка приложения. Проявляется
-        // вместе с ростом иконки и к концу открытия полностью непрозрачен.
-        val background = Ease.smooth(((p - 0.06f) / 0.40f).coerceIn(0f, 1f))
-        if (background > 0.002f) {
-            surface.fillRect(0f, 0f, w, h, Colors.withAlpha(theme.surface, background))
-        }
+        // Окно приложения: от прямоугольника иконки до всего экрана.
+        windowRect.set(
+            lerp(originRect.left, 0f, t),
+            lerp(originRect.top, 0f, t),
+            lerp(originRect.right, w, t),
+            lerp(originRect.bottom, h, t),
+        )
+        val corner = lerp(originRect.width() * 0.26f, 0f, t)
 
-        SystemStatus.refresh(context)
+        if (windowRect.width() < 1f || windowRect.height() < 1f) return
 
-        val canvas = surface.raw
-        if (background > 0.01f) {
-            val save = canvas.saveLayerAlpha(
-                0f, 0f, w, density.dp(52f),
-                (255 * background).toInt(),
-            )
-            statusBar.draw(surface, w, density.dp(46f), SystemStatus.state)
+        surface.clipRound(windowRect, corner) {
+            val canvas = surface.raw
+            val save = canvas.save()
+            canvas.translate(windowRect.left, windowRect.top)
+            canvas.scale(windowRect.width() / w, windowRect.height() / h)
+            drawInterface(surface, w, h)
             canvas.restoreToCount(save)
         }
 
-        val content = Ease.smooth(((p - 0.40f) / 0.42f).coerceIn(0f, 1f))
-        if (content > 0.002f) {
-            val alpha = (255 * content * (1f - 0.12f * barDrag)).toInt().coerceIn(0, 255)
-            val save = if (alpha >= 255) {
-                canvas.save()
-            } else {
-                canvas.saveLayerAlpha(0f, 0f, w, h, alpha)
-            }
-            canvas.translate(0f, (1f - content) * density.dp(14f) - barDrag * density.dp(12f))
-
-            drawHeader(surface)
-            drawTexts(surface, w)
-            drawCard(surface)
-            canvas.restoreToCount(save)
-        }
-
-        drawMorphingIcon(surface, p)
-        drawGestureBar(surface, w, h)
-
-        if (back.value > 0f) {
-            edgeRect.set(0f, 0f, density.dp(34f) * back.value, h)
-            surface.gradientRect(
-                edgeRect,
-                edgeRect.left, 0f, edgeRect.right, 0f,
-                intArrayOf(0x66000000, 0x00000000),
-            )
+        // Иконка остаётся сверху, пока окно маленькое: получается,
+        // что она и растягивается в интерфейс.
+        val icon = iconBitmap
+        val iconAlpha = (1f - t * 2.4f).coerceIn(0f, 1f)
+        if (icon != null && iconAlpha > 0.01f) {
+            surface.bitmapInRect(icon, windowRect, (255 * iconAlpha).toInt())
         }
     }
 
-    /** Иконка едет из точки нажатия в свою позицию на экране (и обратно). */
-    private fun drawMorphingIcon(surface: Surface, progressValue: Float) {
-        val icon = iconBitmap ?: return
-        val t = Ease.smooth(progressValue)
-        morphRect.set(
-            lerp(originRect.left, iconRect.left, t),
-            lerp(originRect.top, iconRect.top, t),
-            lerp(originRect.right, iconRect.right, t),
-            lerp(originRect.bottom, iconRect.bottom, t),
-        )
-        if (morphRect.width() < 1f) return
-        surface.bitmapInRect(icon, morphRect)
+    /** Интерфейс в координатах полного экрана; при анимации он просто масштабируется. */
+    private fun drawInterface(surface: Surface, w: Float, h: Float) {
+        // Однотонный непрозрачный фон — без обоев и без цвета приложения.
+        surface.fillRect(0f, 0f, w, h, theme.surface)
+
+        SystemStatus.refresh(context)
+        statusBar.draw(surface, w, density.dp(46f), SystemStatus.state)
+
+        drawHeader(surface)
+        AppContent.draw(surface, density, theme, app.slug, contentArea)
+        drawGestureBar(surface, w, h)
     }
 
     private fun drawHeader(surface: Surface) {
@@ -232,76 +201,12 @@ class AppScene(
         )
     }
 
-    private fun drawTexts(surface: Surface, w: Float) {
-        surface.textCentered(
-            app.label,
-            w / 2f,
-            iconRect.bottom + density.dp(34f),
-            density.sp(24f),
-            theme.textPrimary,
-            bold = true,
-        )
-        surface.textCentered(
-            "HyperionOS · симуляция",
-            w / 2f,
-            iconRect.bottom + density.dp(58f),
-            density.sp(12.5f),
-            theme.textSecondary,
-        )
-    }
-
-    private fun drawCard(surface: Surface) {
-        // Всё непрозрачное: карточки не просвечивают фоном рабочего стола.
-        surface.roundRect(cardRect, density.dp(24f), 0xFF161A22.toInt())
-        surface.strokeRoundRect(cardRect, density.dp(24f), density.dp(1f), 0x1FFFFFFF)
-
-        val rows = listOf(
-            "Приложение появится позже" to "Сейчас здесь только оболочка системы",
-            "Жесты работают" to "Полоса внизу, свайп от края или «Назад»",
-            "Иконки из HyperionOS" to "App_Icon/<тема>/${app.slug}.png",
-        )
-        val rowHeight = density.dp(66f)
-        var top = cardRect.top + density.dp(14f)
-        for (row in rows) {
-            rowRect.set(
-                cardRect.left + density.dp(14f),
-                top,
-                cardRect.right - density.dp(14f),
-                top + rowHeight,
-            )
-            surface.roundRect(rowRect, density.dp(16f), 0xFF1E2330.toInt())
-            surface.circle(
-                rowRect.left + density.dp(18f),
-                rowRect.centerY(),
-                density.dp(4f),
-                theme.accent,
-            )
-            surface.text(
-                row.first,
-                rowRect.left + density.dp(34f),
-                rowRect.top + density.dp(27f),
-                density.sp(13f),
-                theme.textPrimary,
-                bold = true,
-            )
-            surface.text(
-                row.second,
-                rowRect.left + density.dp(34f),
-                rowRect.top + density.dp(45f),
-                density.sp(11f),
-                theme.textSecondary,
-            )
-            top += rowHeight + density.dp(8f)
-            if (top > cardRect.bottom - density.dp(10f)) break
-        }
-    }
-
     /** Полоса жестов: растёт под пальцем, вверх по ней — закрыть приложение. */
     private fun drawGestureBar(surface: Surface, w: Float, h: Float) {
         val grow = barDrag.coerceIn(0f, 1f)
         val barWidth = density.dp(128f) * (1f + grow * 0.5f)
         val barHeight = density.dp(4.5f) * (1f + grow * 0.4f)
-        val centerY = h - density.dp(23f)
+        val centerY = h - density.dp(20f)
         surface.roundRect(
             w / 2f - barWidth / 2f,
             centerY - barHeight / 2f,
@@ -398,7 +303,7 @@ class AppScene(
         if (closing) return
         closing = true
         barDragging = false
-        progress.to(0f, 280f, 30f)
+        progress.to(0f, 320f, 34f)
         back.to(0f)
         requestFrame()
     }
