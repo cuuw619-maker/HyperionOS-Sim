@@ -1,0 +1,45 @@
+package com.narezany.hyperion.engine
+
+import android.content.Context
+import android.view.MotionEvent
+
+/**
+ * Базовая сцена движка: рисует в общий [Surface], обновляется кадрами,
+ * получает касания и системный «назад».
+ */
+abstract class Scene {
+
+    lateinit var host: SceneHost
+        internal set
+
+    val density: Density get() = host.density
+    val theme: Theme get() = host.theme
+    val context: Context get() = host.context
+    val width: Int get() = host.width
+    val height: Int get() = host.height
+
+    open fun onAttach() = Unit
+
+    open fun onDetach() = Unit
+
+    open fun onSizeChanged(width: Int, height: Int) = Unit
+
+    abstract fun draw(surface: Surface)
+
+    open fun update(dt: Float) = Unit
+
+    open fun onTouch(event: MotionEvent): Boolean = false
+
+    /** true, если сцена сама обработала «назад» (например, запустила анимацию закрытия). */
+    open fun onBackPressed(): Boolean = false
+
+    /** Просит у хоста ещё один кадр. Вызывается каждой анимацией, пока она идёт. */
+    fun requestFrame() {
+        host.requestFrame()
+    }
+
+    internal fun bind(newHost: SceneHost) {
+        host = newHost
+        onAttach()
+    }
+}

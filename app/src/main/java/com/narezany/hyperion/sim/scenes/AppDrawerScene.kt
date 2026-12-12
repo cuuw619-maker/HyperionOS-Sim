@@ -1,0 +1,262 @@
+package com.narezany.hyperion.sim.scenes
+
+import android.graphics.RectF
+import android.view.MotionEvent
+import android.view.VelocityTracker
+import com.narezany.hyperion.engine.Colors
+import com.narezany.hyperion.engine.EdgeBackGesture
+import com.narezany.hyperion.engine.IconPainter
+import com.narezany.hyperion.engine.Scene
+import com.narezany.hyperion.engine.Spring
+import com.narezany.hyperion.engine.StatusBar
+import com.narezany.hyperion.engine.Surface
+import com.narezany.hyperion.sim.data.Apps
+import com.narezany.hyperion.sim.data.AssetStore
+import com.narezany.hyperion.sim.data.SimApp
+import com.narezany.hyperion.sim.data.SystemStatus
+import kotlin.math.abs
+
+/**
+ * Шторка со всеми приложениями. Выезжает снизу (в том числе продолжает
+ * жест с рабочего стола), закрывается свайпом вниз или жестом от края.
+ */
+class AppDrawerScene(startProgress: Float) : Scene() {
+
+    private class Target(
+        val app: SimApp,
+        val cell: RectF,
+        val icon: RectF,
+    )
+
+    private val panel = Spring(startProgress.coerceIn(0f, 1f))
+    private lateinit var statusBar: StatusBar
+    private lateinit var icons: IconPainter
+    private lateinit var edgeBack: EdgeBackGesture
+
+    private val targets = ArrayList<Target>()
+    private val panelRect = RectF()
+    private val edgeRect = RectF()
+    private val iconRect = RectF()
+
+    private var dismissing = false
+    private var popped = false
+    private var dragging = false
+    private var pressed: Target? = null
+    private var downX = 0f
+    private var downY = 0f
+    private var velocity: VelocityTracker? = null
+
+    override fun onAttach() {
+        statusBar = StatusBar(density)
+        icons = IconPainter(density)
+        edgeBack = EdgeBackGesture(density)
+        panel.to(1f, 380f, 36f)
+        requestFrame()
+    }
+
+    override fun update(dt: Float) {
+        if (panel.update(dt)) requestFrame()
+        if (dismissing && panel.isSettled() && !popped) {
+            popped = true
+            host.pop(this)
+        }
+    }
+
+    override fun onSizeChanged(width: Int, height: Int) {
+        layoutGrid(width)
+    }
+
+    private fun panelTop(): Float =
+        height + density.dp(40f) - panel.value * (height + density.dp(40f) - density.dp(8f))
+
+    private fun layoutGrid(width: Int) {
+        targets.clear()
+        val side = density.dp(14f)
+        val cellWidth = (width - side * 2f) / 4f
+        val cellHeight = density.dp(92f)
+        val iconSize = density.dp(52f)
+        val gridTop = density.dp(86f)
+
+        for ((index, app) in Apps.all.withIndex()) {
+            val column = index % 4
+            val row = index / 4
+            val cellLeft = side + column * cellWidth
+            val cellTop = gridTop + row * cellHeight
+            val iconLeft = cellLeft + (cellWidth - iconSize) / 2f
+            targets.add(
+                Target(
+                    app,
+                    RectF(cellLeft, cellTop, cellLeft + cellWidth, cellTop + cellHeight),
+                    RectF(iconLeft, cellTop + density.dp(2f), iconLeft + iconSize, cellTop + density.dp(2f) + iconSize),
+                ),
+            )
+        }
+    }
+
+    override fun draw(surface: Surface) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val progress = panel.value
+        val top = panelTop()
+
+        surface.fillRect(0f, 0f, w, h, Colors.withAlpha(0xFF000000.toInt(), 0.55f * progress))
+
+        panelRect.set(0f, top, w, h + density.dp(40f))
+        surface.roundRect(panelRect, density.dp(32f), 0xF2101218.toInt())
+        surface.strokeRoundRect(panelRect, density.dp(32f), density.dp(1f), 0x1FFFFFFF)
+
+        // Ручка и заголовок.
+        surface.roundRect(
+            w / 2f - density.dp(19f), top + density.dp(14f),
+            w / 2f + density.dp(19f), top + density.dp(18.5f),
+            density.dp(2.25f), 0x66FFFFFF,
+        )
+        surface.text(
+            "Все приложения",
+            density.dp(24f),
+            top + density.dp(56f),
+            density.sp(21f),
+            theme.textPrimary,
+            bold = true,
+        )
+        surface.text(
+            Apps.all.size.toString(),
+            w - density.dp(24f),
+            top + density.dp(55f),
+            density.sp(13f),
+            theme.textSecondary,
+            align = android.graphics.Paint.Align.RIGHT,
+        )
+
+        SystemStatus.refresh(context)
+        statusBar.draw(surface, w, density.dp(46f), SystemStatus.state)
+
+        // Сетка приложений.
+        for (target in targets) {
+            val icon = iconRect
+            icon.set(target.icon)
+            icon.offset(0f, top)
+            if (target === pressed) {
+                icon.inset(icon.width() * 0.05f, icon.height() * 0.05f)
+            }
+            icons.paint(
+                surface,
+                icon,
+                target.app.label,
+                AssetStore.icon(target.app.slug),
+                target.app.colorTop,
+                target.app.colorBottom,
+            )
+            val label = surface.ellipsize(
+                target.app.label,
+                target.cell.width() - density.dp(4f),
+                density.sp(10.5f),
+            )
+            surface.textCentered(
+                label,
+                icon.centerX(),
+                icon.bottom + density.dp(12f),
+                density.sp(10.5f),
+                0xFFFFFFFF.toInt(),
+            )
+        }
+
+        // Подсветка жеста «назад» от края.
+        if (edgeBack.progress > 0f) {
+            edgeRect.set(0f, 0f, density.dp(34f) * edgeBack.progress, h)
+            surface.gradientRect(
+                edgeRect,
+                edgeRect.left, 0f, edgeRect.right, 0f,
+                intArrayOf(0x66000000, 0x00000000),
+            )
+        }
+    }
+
+    override fun onTouch(event: MotionEvent): Boolean {
+        if (dismissing) return true
+
+        if (edgeBack.onTouch(event, width)) {
+            if (edgeBack.wasReleased) {
+                val commit = edgeBack.progress > 0.32f
+                edgeBack.reset()
+                if (commit) dismiss() else requestFrame()
+            }
+            requestFrame()
+            return true
+        }
+
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN -> {
+                if (panel.value < 0.98f) return true
+                downX = event.x
+                downY = event.y
+                dragging = false
+                pressed = hitTest(event.x, event.y)
+                velocity?.recycle()
+                velocity = VelocityTracker.obtain().also { it.addMovement(event) }
+                requestFrame()
+                return true
+            }
+
+            MotionEvent.ACTION_MOVE -> {
+                velocity?.addMovement(event)
+                val dy = event.y - downY
+                if (!dragging && dy > density.dp(10f) && dy > abs(event.x - downX)) {
+                    dragging = true
+                    pressed = null
+                }
+                if (dragging) {
+                    panel.snap((1f - dy / (height * 0.55f)).coerceIn(0f, 1f))
+                }
+                requestFrame()
+                return true
+            }
+
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                val tracker = velocity
+                var vy = 0f
+                if (tracker != null) {
+                    tracker.addMovement(event)
+                    tracker.computeCurrentVelocity(1000)
+                    vy = tracker.yVelocity
+                    tracker.recycle()
+                }
+                velocity = null
+
+                if (dragging) {
+                    if (panel.value < 0.8f || vy > 700f) {
+                        dismiss()
+                    } else {
+                        panel.to(1f, 380f, 36f)
+                    }
+                    dragging = false
+                } else if (pressed != null) {
+                    host.push(AppScene(pressed!!.app))
+                }
+
+                pressed = null
+                requestFrame()
+                return true
+            }
+        }
+        return true
+    }
+
+    override fun onBackPressed(): Boolean {
+        dismiss()
+        return true
+    }
+
+    private fun dismiss() {
+        if (dismissing) return
+        dismissing = true
+        panel.to(0f, 340f, 34f)
+        requestFrame()
+    }
+
+    private fun hitTest(x: Float, y: Float): Target? {
+        if (panel.value < 0.9f) return null
+        val localY = y - panelTop()
+        return targets.firstOrNull { it.cell.contains(x, localY) }
+    }
+}
