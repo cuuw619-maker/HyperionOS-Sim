@@ -53,9 +53,11 @@ class AppScene(
     private var grabbing = false
     private var grabStartY = 0f
     private var grabStartTop = 0f
+    private var shiftAtGrab = 0f
     private var lastMoveTime = 0L
     private var lastProgress = 1f
     private var progressVelocity = 0f
+    private var dragShift = 0f
     private var touchingContent = false
     private var velocity: VelocityTracker? = null
 
@@ -150,7 +152,14 @@ class AppScene(
             if (abs(menuAnim - menuTarget) < 0.001f) menuAnim = menuTarget
             requestFrame()
         }
-        if (closing && progress.isSettled() && !popped) {
+        // Сдвиг от пальца живёт только пока окно тянут: отпустили — окно
+        // доезжает до иконки (или до полного экрана) и сдвиг гаснет.
+        if (!grabbing && dragShift != 0f) {
+            val next = dragShift * (1f - min(1f, dt * 12f))
+            dragShift = if (abs(next) < 0.4f) 0f else next
+            requestFrame()
+        }
+        if (closing && progress.isSettled() && !popped && abs(dragShift) < 0.4f) {
             popped = true
             host.pop(this)
         }
@@ -158,15 +167,21 @@ class AppScene(
 
     // --- Геометрия -------------------------------------------------------
 
-    /** Куда сейчас растянуто окно: от иконки до всего экрана. */
+    /**
+     * Куда сейчас растянуто окно: от иконки до всего экрана.
+     *
+     * [dragShift] — дополнительный сдвиг вниз от пальца: окно не только
+     * сжимается к иконке, но и едет за рукой, поэтому в любой момент
+     * верхняя кромка находится ровно под пальцем, а не «примерно там».
+     */
     private fun computeWindow(t: Float) {
         val w = width.toFloat()
         val h = height.toFloat()
         windowRect.set(
             lerp(originRect.left, 0f, t),
-            lerp(originRect.top, 0f, t),
+            lerp(originRect.top, 0f, t) + dragShift,
             lerp(originRect.right, w, t),
-            lerp(originRect.bottom, h, t),
+            lerp(originRect.bottom, h, t) + dragShift,
         )
     }
 
@@ -436,14 +451,17 @@ class AppScene(
                 if (touchingContent) return true
                 if (!grabbing) return true
                 velocity?.addMovement(event)
-                // Верхняя кромка окна идёт ровно за пальцем, пиксель в
-                // пиксель. Окно при этом сжимается к своей иконке, поэтому
-                // картинка не «прыгает по процентам», а тянется за рукой.
-                // При полном экране верх = 0, при закрытом — originRect.top.
-                val closedTop = originRect.top.coerceAtLeast(density.dp(60f))
-                val desiredTop = grabStartTop + (event.y - grabStartY)
-                val topRatio = (desiredTop / closedTop).coerceIn(0f, 1f)
-                progress.snap(inverseSmooth(1f - topRatio))
+                // Окно едет за пальцем целиком: верхняя кромка ставится
+                // ровно в точку пальца, а сжатие к иконке идёт отдельно
+                // (dragShift), поэтому на любой скорости движения картинка
+                // под рукой не отстаёт и не прыгает.
+                val dragged = (event.y - grabStartY).coerceAtLeast(-grabStartTop)
+                val top = grabStartTop + dragged
+                val originTop = originRect.top.coerceAtLeast(1f)
+                val originRatio = (originRect.top / height).coerceIn(0f, 0.98f)
+                dragShift = shiftAtGrab + dragged * (1f - originRatio)
+                val local = ((top - dragShift) / originTop).coerceIn(0f, 1f)
+                progress.snap(inverseSmooth(1f - local))
 
                 val now = event.eventTime
                 if (now > lastMoveTime) {
@@ -486,14 +504,17 @@ class AppScene(
                     velocity = null
                     val cancel = event.actionMasked == MotionEvent.ACTION_CANCEL
                     val value = windowProgress()
+                    val dragged = event.y - grabStartY
                     // Отпустили — решает и положение, и скорость, с которой
-                    // летит палец. Пружина подхватывает эту скорость, поэтому
-                    // после пальца движение продолжается, а не начинается заново.
+                    // летит палец, и то, насколько далеко его протянули.
+                    // Пружина подхватывает скорость, поэтому после пальца
+                    // движение продолжается, а не начинается заново.
                     val closeIt = when {
                         cancel -> value < 0.5f
-                        vy > 750f -> true
-                        vy < -750f -> false
-                        else -> value < 0.5f
+                        vy > 700f -> true
+                        vy < -700f -> false
+                        dragged > density.dp(140f) -> true
+                        else -> value < 0.55f
                     }
                     val target = if (closeIt) 0f else 1f
                     val pushed = if (closeIt) {
@@ -527,6 +548,7 @@ class AppScene(
         computeWindow(Ease.smooth(windowProgress()))
         grabStartY = event.y
         grabStartTop = windowRect.top
+        shiftAtGrab = dragShift
         lastMoveTime = event.eventTime
         lastProgress = progress.value
         progressVelocity = 0f
