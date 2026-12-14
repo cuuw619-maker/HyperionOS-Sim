@@ -19,6 +19,7 @@ import kotlin.math.min
 import kotlin.math.round
 import kotlin.math.roundToInt
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * Содержимое экранов приложений: у каждого своё, настоящее и живое.
@@ -122,7 +123,7 @@ object AppContent {
         Setting("Экран", "Авто-яркость", true, "display", true),
         Setting("Звук", "70%", true, "volume", true),
         Setting("Батарея", "87% · до вечера", true, "battery", true),
-        Setting("О телефоне", "iQOO Z10 Turbo Pro", true, "info", false),
+        Setting("О телефоне", "unknown", true, "info", false),
     )
     private val SETTING_SECTIONS = intArrayOf(0, 3, 6)
     private val SETTING_SECTION_TITLES = arrayOf("СЕТЬ", "СИСТЕМА", "УСТРОЙСТВО")
@@ -204,15 +205,17 @@ object AppContent {
         "ячсмитьбю",
     )
 
-    // "О телефоне" — строка значения и подпись справа, как в системных настройках.
+    // "О телефоне" — значения не привязаны к конкретному устройству:
+    // как в системе, где железо может быть неизвестно, стоит "unknown".
     private val ABOUT_ROWS = arrayOf(
-        "iQOO Z10 Turbo Pro" to "Название устройства",
-        "Snapdragon 8s Gen 4" to "Процессор",
-        "3,21 ГГц · 8 ядер" to "Частота",
-        "12 ГБ" to "ОЗУ",
-        "256 ГБ" to "Память телефона",
-        "20 ГБ" to "Сжатие памяти",
-        "vivo Q1 · 7000 мА·ч" to "Чип и батарея",
+        "unknown" to "Название устройства",
+        "unknown" to "Процессор",
+        "?? ГГц · ?? ядер" to "Частота",
+        "?? %" to "Загрузка",
+        "??/?? ГБ" to "ОЗУ",
+        "??/?? ГБ" to "Память телефона",
+        "?? %" to "Сжатие памяти",
+        "unknown" to "Чип и батарея",
     )
 
     private val PHOTO_COLORS = intArrayOf(
@@ -236,12 +239,19 @@ object AppContent {
     private val phoneDigits = StringBuilder()
     private var calling = false
     private var callSeconds = 0f
+    private var callAnim = 0f
+    private var callMuted = false
+    private var callSpeaker = false
 
     private var calcValue = "0"
     private var calcAcc = 0.0
     private var calcOp: Char? = null
     private var calcFresh = true
     private var calcExpr = ""
+    private var calcPressed: String? = null
+    private var calcPressAnim = 0f
+    private var lastOp: Char? = null
+    private var lastRight: Double? = null
 
     private var messagesTab = 0
     private var messagesTabAnim = 0f
@@ -318,6 +328,11 @@ object AppContent {
         active = animate(galleryTab.toFloat(), galleryTabAnim, step) { galleryTabAnim = it } || active
         active = animate(if (keyboardOpen) 1f else 0f, keyboardAnim, step) { keyboardAnim = it } || active
         active = animate(if (settingsPage == 1) 1f else 0f, aboutAnim, step) { aboutAnim = it } || active
+        active = animate(if (calling) 1f else 0f, callAnim, step) { callAnim = it } || active
+        if (calcPressAnim > 0.001f) {
+            calcPressAnim = (calcPressAnim - dt * 5f).coerceAtLeast(0f)
+            active = true
+        }
 
         if (playing) {
             val duration = TRACKS[track].seconds.toFloat()
@@ -392,6 +407,11 @@ object AppContent {
                 selectedFile = -1
                 true
             } else false
+            "phone" -> if (calling) {
+                calling = false
+                callSeconds = 0f
+                true
+            } else false
             else -> false
         }
     }
@@ -403,6 +423,9 @@ object AppContent {
                 phoneDigits.setLength(0)
                 calling = false
                 callSeconds = 0f
+                callAnim = 0f
+                callMuted = false
+                callSpeaker = false
             }
             "calculator" -> {
                 calcValue = "0"
@@ -410,6 +433,10 @@ object AppContent {
                 calcOp = null
                 calcFresh = true
                 calcExpr = ""
+                calcPressed = null
+                calcPressAnim = 0f
+                lastOp = null
+                lastRight = null
             }
             "messages" -> {
                 openChat = -1
@@ -523,6 +550,100 @@ object AppContent {
             if (calling) "close" else "phone",
             cx, callY, density.dp(24f), theme.onAccent,
         )
+
+        // Новый экран вызова, а не просто перекрашенная кнопка: он
+        // выезжает снизу и растворяется обратно при завершении.
+        if (callAnim > 0.002f) drawCallScreen(surface, density, theme, area)
+    }
+
+    /** Полноэкранный вызов: номер, состояние, таймер и кнопки. */
+    private fun drawCallScreen(surface: Surface, density: Density, theme: Theme, area: RectF) {
+        val e = Ease.outCubic(callAnim.coerceIn(0f, 1f))
+        val alpha = (callAnim * 255f).toInt().coerceIn(0, 255)
+        val screen = RectF(
+            area.left + density.dp(2f),
+            area.top + density.dp(4f),
+            area.right - density.dp(2f),
+            area.bottom - density.dp(4f),
+        )
+        surface.layerAlpha(screen, alpha) {
+            val save = surface.raw.save()
+            surface.raw.translate(0f, (1f - e) * density.dp(44f))
+            surface.clipRound(screen, density.dp(24f)) {
+                surface.gradientRect(
+                    screen,
+                    screen.left, screen.top, screen.right, screen.bottom,
+                    intArrayOf(0xFF1B2433.toInt(), 0xFF0D1119.toInt(), 0xFF090C12.toInt()),
+                )
+                // Мягкое сияние сверху, как у системного экрана звонка.
+                surface.radialRect(
+                    RectF(
+                        screen.left, screen.top - density.dp(30f),
+                        screen.right, screen.top + screen.height() * 0.55f,
+                    ),
+                    screen.centerX(), screen.top,
+                    screen.width() * 0.8f,
+                    0x334A7BD5, 0x00000000,
+                )
+
+                val avatarCy = screen.top + density.dp(84f)
+                surface.circle(screen.centerX(), avatarCy, density.dp(35f), 0xFF243044.toInt())
+                Glyphs.draw(
+                    surface, "phone",
+                    screen.centerX(), avatarCy, density.dp(30f), theme.accent,
+                )
+
+                val number = phoneDigits.toString()
+                surface.textCentered(
+                    if (number.isEmpty()) "Неизвестный" else number,
+                    screen.centerX(), avatarCy + density.dp(66f),
+                    density.sp(if (number.length > 9) 20f else 25f),
+                    0xFFF2F5FA.toInt(), bold = true,
+                )
+                val status = when {
+                    callSeconds < 2.4f -> "Вызов…"
+                    else -> "Соединение · ${clockTime(callSeconds.toInt() - 2)}"
+                }
+                surface.textCentered(
+                    status,
+                    screen.centerX(), avatarCy + density.dp(92f),
+                    density.sp(12f),
+                    if (callSeconds < 2.4f) 0xFF9FB0C8.toInt() else 0xFF8DF0B0.toInt(),
+                )
+
+                // Ряд кнопок: микрофон, динамик и завершение.
+                val buttonY = screen.bottom - density.dp(104f)
+                val step = density.dp(84f)
+                val actions = arrayOf(
+                    Triple("Микрофон", "volume", callMuted),
+                    Triple("Динамик", "music", callSpeaker),
+                )
+                for ((index, action) in actions.withIndex()) {
+                    val bx = screen.centerX() + (index * 2 - 1) * step
+                    surface.circle(bx, buttonY, density.dp(28f), 0x22FFFFFF)
+                    if (action.third) {
+                        surface.circle(bx, buttonY, density.dp(28f), 0x33FFFFFF)
+                    }
+                    Glyphs.draw(
+                        surface, action.second,
+                        bx, buttonY, density.dp(22f),
+                        if (action.third) 0xFFFFFFFF.toInt() else 0xFFCBD5E1.toInt(),
+                    )
+                    surface.textCentered(
+                        action.first, bx, buttonY + density.dp(42f),
+                        density.sp(10.5f), 0x99FFFFFF.toInt(),
+                    )
+                }
+
+                val endY = screen.bottom - density.dp(32f)
+                surface.circle(screen.centerX(), endY, density.dp(28f), 0xFFEF4444.toInt())
+                Glyphs.draw(
+                    surface, "close",
+                    screen.centerX(), endY, density.dp(22f), 0xFFFFFFFF.toInt(),
+                )
+            }
+            surface.raw.restoreToCount(save)
+        }
     }
 
     private fun backspaceRect(area: RectF, density: Density): RectF {
@@ -538,6 +659,27 @@ object AppContent {
         theme: Theme,
     ): Boolean {
         val cx = area.centerX()
+
+        // Пока открыт экран вызова, касания принадлежат ему.
+        if (callAnim > 0.4f) {
+            val buttonY = area.bottom - density.dp(4f) - density.dp(104f)
+            val endY = area.bottom - density.dp(4f) - density.dp(32f)
+            val step = density.dp(84f)
+            if (dist(x, y, cx, endY) <= density.dp(44f)) {
+                calling = false
+                callSeconds = 0f
+                return true
+            }
+            for (index in 0..1) {
+                val bx = cx + (index * 2 - 1) * step
+                if (dist(x, y, bx, buttonY) <= density.dp(40f)) {
+                    if (index == 0) callMuted = !callMuted else callSpeaker = !callSpeaker
+                    return true
+                }
+            }
+            return true
+        }
+
         val callY = area.bottom - density.dp(34f)
         val dx = x - cx
         val dy = y - callY
@@ -1316,7 +1458,7 @@ object AppContent {
 
         var top = banner.bottom + density.dp(26f)
         surface.textCentered(
-            "iQOO Z10 Turbo Pro", area.centerX(), top,
+            "unknown", area.centerX(), top,
             density.sp(23f), theme.textPrimary, bold = true,
         )
         top += density.dp(22f)
@@ -1470,22 +1612,51 @@ object AppContent {
     // --- Калькулятор -----------------------------------------------------
 
     private fun drawCalculator(surface: Surface, density: Density, theme: Theme, area: RectF) {
+        // Строка выражения — то, что набрано: «1 200 + 34».
+        val expression = when {
+            calcOp != null -> buildString {
+                append(groupDigits(formatNumber(calcAcc)))
+                append(' ')
+                append(calcOp)
+                if (!calcFresh) {
+                    append(' ')
+                    append(groupDigits(calcValue))
+                }
+            }
+            else -> calcExpr
+        }
         surface.text(
-            groupDigits(calcValue), area.right - density.dp(8f), area.top + density.dp(58f),
-            density.sp(if (calcValue.length > 9) 34f else 46f), theme.textPrimary,
+            expression,
+            area.right - density.dp(10f), area.top + density.dp(26f),
+            density.sp(13f), MUTED, align = Paint.Align.RIGHT,
+        )
+
+        // Результат крупно и всегда целиком: размер подбирается по ширине.
+        val shown = groupDigits(calcValue)
+        var resultSize = density.sp(50f)
+        val maxWidth = area.width() - density.dp(20f)
+        while (resultSize > density.sp(20f) && surface.textWidth(shown, resultSize, bold = true) > maxWidth) {
+            resultSize -= density.sp(2f)
+        }
+        surface.text(
+            shown,
+            area.right - density.dp(10f), area.top + density.dp(82f),
+            resultSize,
+            if (calcValue == "0") MUTED else theme.textPrimary,
             align = Paint.Align.RIGHT, bold = true,
         )
-        surface.text(
-            calcExpr, area.right - density.dp(10f), area.top + density.dp(80f),
-            density.sp(12f), MUTED, align = Paint.Align.RIGHT,
+        surface.fillRect(
+            area.left + density.dp(10f), area.top + density.dp(98f),
+            area.right - density.dp(10f), area.top + density.dp(99f),
+            0x1FFFFFFF,
         )
 
         val side = density.dp(8f)
-        val keypadTop = area.top + density.dp(104f)
-        val gap = density.dp(8f)
+        val keypadTop = area.top + density.dp(112f)
+        val gap = density.dp(9f)
         val cellWidth = (area.width() - side * 2f - gap * 3f) / 4f
-        val cellHeight = min(density.dp(58f), (area.bottom - keypadTop - gap * 4f) / 5f)
-        val radius = min(cellWidth, cellHeight) / 2f
+        val cellHeight = min(density.dp(60f), (area.bottom - keypadTop - gap * 4f) / 5f)
+        val radius = min(cellWidth, cellHeight) * 0.32f
 
         for (row in CALC_KEYS.indices) {
             val keys = CALC_KEYS[row]
@@ -1497,16 +1668,25 @@ object AppContent {
                 val right = if (wide) left + cellWidth * 2f + gap else left + cellWidth
                 cell.set(left, top, right, top + cellHeight)
                 val operator = key in OPERATORS
-                val background = when {
+                val base = when {
                     key == "=" -> theme.accent
                     operator -> ROW_ALT
+                    key == "C" || key == "±" || key == "%" -> CARD_SOFT
                     else -> ROW
                 }
-                surface.roundRect(cell, radius, background)
+                // Нажатая клавиша чуть светлеет и сжимается — живой отклик.
+                val press = if (key == calcPressed) calcPressAnim else 0f
+                if (press > 0.01f) {
+                    cell.inset(density.dp(2f) * press, density.dp(2f) * press)
+                }
+                surface.roundRect(
+                    cell, radius,
+                    if (press > 0.01f) Colors.mix(base, 0xFFFFFFFF.toInt(), 0.18f * press) else base,
+                )
                 surface.textCentered(
                     key,
                     cell.centerX(), cell.centerY(),
-                    density.sp(if (key == "C" || key == "%") 16f else 20f),
+                    density.sp(if (key == "C" || key == "%" || key == "±") 17f else 21f),
                     if (key == "=") theme.onAccent else theme.textPrimary,
                     bold = operator,
                 )
@@ -1514,12 +1694,12 @@ object AppContent {
         }
     }
 
-    private fun touchCalculator(x: Float, y: Float, area: RectF, density: Density): Boolean {
+    private fun calcKeyAt(x: Float, y: Float, area: RectF, density: Density): String? {
         val side = density.dp(8f)
-        val keypadTop = area.top + density.dp(104f)
-        val gap = density.dp(8f)
+        val keypadTop = area.top + density.dp(112f)
+        val gap = density.dp(9f)
         val cellWidth = (area.width() - side * 2f - gap * 3f) / 4f
-        val cellHeight = min(density.dp(58f), (area.bottom - keypadTop - gap * 4f) / 5f)
+        val cellHeight = min(density.dp(60f), (area.bottom - keypadTop - gap * 4f) / 5f)
         for (row in CALC_KEYS.indices) {
             val keys = CALC_KEYS[row]
             val isLast = row == CALC_KEYS.size - 1
@@ -1528,16 +1708,21 @@ object AppContent {
                 val left = area.left + side + column * (cellWidth + gap)
                 val top = keypadTop + row * (cellHeight + gap)
                 val right = if (wide) left + cellWidth * 2f + gap else left + cellWidth
-                if (inRect(left, top, right, top + cellHeight, x, y)) {
-                    pressCalc(key)
-                    return true
-                }
+                if (inRect(left, top, right, top + cellHeight, x, y)) return key
             }
         }
-        return false
+        return null
+    }
+
+    private fun touchCalculator(x: Float, y: Float, area: RectF, density: Density): Boolean {
+        val key = calcKeyAt(x, y, area, density) ?: return false
+        pressCalc(key)
+        return true
     }
 
     private fun pressCalc(key: String) {
+        calcPressed = key
+        calcPressAnim = 1f
         when (key) {
             "C" -> {
                 calcValue = "0"
@@ -1545,6 +1730,8 @@ object AppContent {
                 calcOp = null
                 calcFresh = true
                 calcExpr = ""
+                lastOp = null
+                lastRight = null
             }
             "±" -> {
                 if (calcValue != "0" && calcValue != "Ошибка") {
@@ -1598,12 +1785,25 @@ object AppContent {
     }
 
     private fun applyCalc() {
-        val op = calcOp ?: return
-        val right = calcValue.toDoubleOrNull() ?: return
-        val result = compute(calcAcc, right, op)
-        calcExpr = "${groupDigits(formatNumber(calcAcc))} $op ${groupDigits(formatNumber(right))} ="
+        val current = calcValue.toDoubleOrNull() ?: return
+        val op = calcOp
+        if (op == null) {
+            // «1 + =»: повтор последней операции, как в системном калькуляторе.
+            val repeat = lastOp ?: return
+            val right = lastRight ?: return
+            val result = compute(current, right, repeat)
+            calcExpr = "${groupDigits(formatNumber(current))} $repeat ${groupDigits(formatNumber(right))} ="
+            calcValue = formatNumber(result)
+            calcAcc = result
+            calcFresh = true
+            return
+        }
+        val result = compute(calcAcc, current, op)
+        calcExpr = "${groupDigits(formatNumber(calcAcc))} $op ${groupDigits(formatNumber(current))} ="
         calcValue = formatNumber(result)
         calcAcc = result
+        lastOp = op
+        lastRight = current
         calcOp = null
         calcFresh = true
     }
@@ -2201,6 +2401,12 @@ object AppContent {
 
     private fun inRect(r: RectF, x: Float, y: Float): Boolean =
         x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+
+    private fun dist(x1: Float, y1: Float, x2: Float, y2: Float): Float {
+        val dx = x1 - x2
+        val dy = y1 - y2
+        return sqrt(dx * dx + dy * dy)
+    }
 
     private fun inRect(left: Float, top: Float, right: Float, bottom: Float, x: Float, y: Float): Boolean =
         x >= left && x <= right && y >= top && y <= bottom

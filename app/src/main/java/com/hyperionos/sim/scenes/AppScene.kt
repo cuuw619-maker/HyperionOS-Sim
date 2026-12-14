@@ -42,6 +42,14 @@ class AppScene(
 ) : Scene() {
 
     private val progress = Spring(1f)
+
+    /**
+     * Сдвиг окна за пальцем в пикселях. Это отдельная пружина, а не
+     * «мгновенная» координата: окно тянется за рукой с маленькой живой
+     * задержкой, поэтому движение не выглядит прибитым гвоздями.
+     */
+    private val shift = Spring(0f)
+
     private lateinit var statusBar: StatusBar
     private lateinit var edgeBack: EdgeBackGesture
 
@@ -53,11 +61,8 @@ class AppScene(
     private var grabbing = false
     private var grabStartY = 0f
     private var grabStartTop = 0f
-    private var shiftAtGrab = 0f
-    private var lastMoveTime = 0L
-    private var lastProgress = 1f
-    private var progressVelocity = 0f
-    private var dragShift = 0f
+    private var grabStartShift = 0f
+    private var grabOnBar = false
     private var touchingContent = false
     private var velocity: VelocityTracker? = null
 
@@ -81,8 +86,9 @@ class AppScene(
         }
     }
 
-    /** Пока приложение открыто, рабочий стол под ним не рисуется. */
-    override val isOpaque: Boolean get() = progress.value >= 0.999f && !closing
+    /** Пока приложение открыто и окно закрывает экран, стол под ним не рисуется. */
+    override val isOpaque: Boolean
+        get() = progress.value >= 0.999f && !closing && !grabbing && abs(shift.value) < 0.5f
 
     override fun onAttach() {
         statusBar = StatusBar(density)
@@ -90,6 +96,7 @@ class AppScene(
         // Окно уже стоит на 1, если его создали без исходной иконки.
         progress.snap(if (hasOrigin) 0f else 1f)
         progress.to(1f, 300f, 33f)
+        shift.snap(0f)
         requestFrame()
     }
 
@@ -152,14 +159,11 @@ class AppScene(
             if (abs(menuAnim - menuTarget) < 0.001f) menuAnim = menuTarget
             requestFrame()
         }
-        // Сдвиг от пальца живёт только пока окно тянут: отпустили — окно
-        // доезжает до иконки (или до полного экрана) и сдвиг гаснет.
-        if (!grabbing && dragShift != 0f) {
-            val next = dragShift * (1f - min(1f, dt * 12f))
-            dragShift = if (abs(next) < 0.4f) 0f else next
-            requestFrame()
-        }
-        if (closing && progress.isSettled() && !popped && abs(dragShift) < 0.4f) {
+        // Сдвиг живёт своей пружиной: пока тянут — догоняет палец, после
+        // отпускания — возвращается на место с той скоростью, с которой
+        // двигалась рука, поэтому движение не обрывается в точке.
+        if (shift.update(dt)) requestFrame()
+        if (closing && progress.isSettled() && !popped && abs(shift.value) < 0.6f) {
             popped = true
             host.pop(this)
         }
@@ -170,18 +174,19 @@ class AppScene(
     /**
      * Куда сейчас растянуто окно: от иконки до всего экрана.
      *
-     * [dragShift] — дополнительный сдвиг вниз от пальца: окно не только
-     * сжимается к иконке, но и едет за рукой, поэтому в любой момент
-     * верхняя кромка находится ровно под пальцем, а не «примерно там».
+     * [shift] — сдвиг всей карточки за пальцем: окно не только растёт
+     * из иконки, но и едет вместе с рукой, поэтому при перетаскивании
+     * оно не «прыгает в точку», а именно следует.
      */
     private fun computeWindow(t: Float) {
         val w = width.toFloat()
         val h = height.toFloat()
+        val dy = shift.value
         windowRect.set(
             lerp(originRect.left, 0f, t),
-            lerp(originRect.top, 0f, t) + dragShift,
+            lerp(originRect.top, 0f, t) + dy,
             lerp(originRect.right, w, t),
-            lerp(originRect.bottom, h, t) + dragShift,
+            lerp(originRect.bottom, h, t) + dy,
         )
     }
 
@@ -192,23 +197,54 @@ class AppScene(
     // --- Рисование -------------------------------------------------------
 
     override fun draw(surface: Surface) {
-        val w = width.toFloat()
-        val h = height.toFloat()
         val t = Ease.smooth(windowProgress())
         computeWindow(t)
 
         if (windowRect.width() < 1f || windowRect.height() < 1f) return
         val corner = windowCorner(t)
         val icon = iconBitmap
-        val ui = Ease.smooth(((t - 0.1f) / 0.52f).coerceIn(0f, 1f))
+        val ui = Ease.smooth(((t - 0.16f) / 0.5f).coerceIn(0f, 1f))
 
-        // Иконка первой и на всё окно: под интерфейсом всегда она, а не
-        // цветная плашка приложения. Поэтому после закрытия иконка сразу
-        // выглядит иконкой, без «фона приложения» вокруг.
-        if (icon != null && ui < 0.999f) surface.imageInRect(icon, windowRect, corner)
+        // Раскрытие — не растянутая иконка, а цветная поверхность, которая
+        // выезжает из её краёв: цвета берутся у самого приложения, поэтому
+        // окно «расцветает» из иконки, а сама иконка остаётся чёткой.
+        if (ui < 0.999f) {
+            surface.clipRound(windowRect, corner) {
+                surface.gradientRect(
+                    windowRect,
+                    windowRect.left, windowRect.top,
+                    windowRect.right, windowRect.bottom,
+                    intArrayOf(app.colorTop, app.colorBottom),
+                )
+                // Мягкий блик сверху — как подсветка у системных окон.
+                surface.gradientRect(
+                    windowRect,
+                    windowRect.left, windowRect.top,
+                    windowRect.right, windowRect.top + windowRect.height() * 0.55f,
+                    intArrayOf(0x26FFFFFF, 0x00FFFFFF),
+                )
+            }
+        }
 
-        // Интерфейс проявляется поверх растущей иконки и уходит раньше,
-        // чем окно схлопнется в иконку.
+        // Сама иконка не растягивается: она стоит на своём месте и
+        // растворяется в раскрывающейся поверхности.
+        if (icon != null && ui < 0.999f) {
+            val fade = (1f - t / 0.42f).coerceIn(0f, 1f)
+            if (fade > 0.01f) {
+                val grow = 1f + 0.18f * (1f - fade)
+                val halfW = originRect.width() / 2f * grow
+                val halfH = originRect.height() / 2f * grow
+                val cx = originRect.centerX()
+                val cy = originRect.centerY() + shift.value * 0.6f
+                val iconRect = RectF(cx - halfW, cy - halfH, cx + halfW, cy + halfH)
+                surface.layerAlpha(iconRect, (255f * fade * (1f - ui * 0.6f)).toInt()) {
+                    surface.imageInRect(icon, iconRect, originRect.width() * 0.26f * grow)
+                }
+            }
+        }
+
+        // Интерфейс проявляется поверх раскрывшейся поверхности и уходит
+        // раньше, чем окно схлопнется обратно в иконку.
         if (ui >= 0.999f) {
             drawInterfaceClipped(surface, windowRect, corner)
         } else if (ui > 0.002f) {
@@ -424,7 +460,7 @@ class AppScene(
                 if (backButton.contains(event.x, event.y)) {
                     buttonPressed = true
                 } else if (isOnBar(event.x, event.y)) {
-                    startGrab(event)
+                    startGrab(event, onBar = true)
                 } else {
                     val full = windowProgress() >= 0.995f
                     val handled = full && contentArea.contains(event.x, event.y) &&
@@ -451,28 +487,15 @@ class AppScene(
                 if (touchingContent) return true
                 if (!grabbing) return true
                 velocity?.addMovement(event)
-                // Окно едет за пальцем целиком: верхняя кромка ставится
-                // ровно в точку пальца, а сжатие к иконке идёт отдельно
-                // (dragShift), поэтому на любой скорости движения картинка
-                // под рукой не отстаёт и не прыгает.
-                val dragged = (event.y - grabStartY).coerceAtLeast(-grabStartTop)
-                val top = grabStartTop + dragged
-                val originTop = originRect.top.coerceAtLeast(1f)
-                val originRatio = (originRect.top / height).coerceIn(0f, 0.98f)
-                dragShift = shiftAtGrab + dragged * (1f - originRatio)
-                val local = ((top - dragShift) / originTop).coerceIn(0f, 1f)
-                progress.snap(inverseSmooth(1f - local))
-
-                val now = event.eventTime
-                if (now > lastMoveTime) {
-                    val instant = (progress.value - lastProgress) /
-                        ((now - lastMoveTime) / 1000f).coerceAtLeast(0.008f)
-                    progressVelocity = progressVelocity * 0.55f + instant * 0.45f
-                    lastProgress = progress.value
-                    lastMoveTime = now
-                }
+                // Окно не «ставится в точку»: его цель — ровно дельта
+                // пальца, а пружина догоняет её с живой задержкой. Поэтому
+                // карточка следует за рукой, а не повторяет мою траекторию.
+                val dragged = event.y - grabStartY
+                val target = (grabStartShift + dragged)
+                    .coerceIn(-grabStartTop, height.toFloat())
+                shift.to(target, 900f, 62f)
                 requestFrame()
-                return true
+                return true;
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
@@ -503,27 +526,28 @@ class AppScene(
                     }
                     velocity = null
                     val cancel = event.actionMasked == MotionEvent.ACTION_CANCEL
-                    val value = windowProgress()
                     val dragged = event.y - grabStartY
-                    // Отпустили — решает и положение, и скорость, с которой
-                    // летит палец, и то, насколько далеко его протянули.
-                    // Пружина подхватывает скорость, поэтому после пальца
-                    // движение продолжается, а не начинается заново.
+                    val offset = shift.value
+                    // Отпустили — решает и то, насколько далеко протянули,
+                    // и скорость руки. Окно не телепортируется: сдвиг
+                    // продолжается с этой скоростью и гаснет, а окно
+                    // доезжает в иконку (или обратно в полный экран).
                     val closeIt = when {
-                        cancel -> value < 0.5f
-                        vy > 700f -> true
-                        vy < -700f -> false
-                        dragged > density.dp(140f) -> true
-                        else -> value < 0.55f
-                    }
-                    val target = if (closeIt) 0f else 1f
-                    val pushed = if (closeIt) {
-                        -abs(progressVelocity).coerceIn(0.25f, 7f)
-                    } else {
-                        abs(progressVelocity).coerceIn(0.25f, 7f)
+                        cancel -> offset > density.dp(24f)
+                        vy > 650f -> true
+                        vy < -650f -> false
+                        grabOnBar -> offset > density.dp(10f)
+                        dragged > density.dp(120f) -> true
+                        else -> offset > density.dp(56f)
                     }
                     closing = closeIt
-                    progress.fling(target, pushed, 330f, 34f)
+                    popped = false
+                    shift.to(0f, 460f, 44f)
+                    if (closeIt) {
+                        progress.to(0f, 330f, 34f)
+                    } else {
+                        progress.to(1f, 320f, 34f)
+                    }
                     requestFrame()
                     return true
                 }
@@ -542,32 +566,22 @@ class AppScene(
         return true
     }
 
-    private fun startGrab(event: MotionEvent) {
+    private fun startGrab(event: MotionEvent, onBar: Boolean = false) {
         grabbing = true
+        grabOnBar = onBar
         touchingContent = false
         computeWindow(Ease.smooth(windowProgress()))
+        // На время касания окно перестаёт «доезжать»: оно просто висит
+        // там, где его взяли, и дальше двигается только рукой.
+        progress.stop()
+        shift.stop()
         grabStartY = event.y
         grabStartTop = windowRect.top
-        shiftAtGrab = dragShift
-        lastMoveTime = event.eventTime
-        lastProgress = progress.value
-        progressVelocity = 0f
+        grabStartShift = shift.value
         closing = false
         popped = false
         velocity?.recycle()
         velocity = VelocityTracker.obtain().also { it.addMovement(event) }
-    }
-
-    /** Обратная функция к Ease.smooth: из положения окна в прогресс пружины. */
-    private fun inverseSmooth(value: Float): Float {
-        var low = 0f
-        var high = 1f
-        val target = value.coerceIn(0f, 1f)
-        for (i in 0 until 16) {
-            val mid = (low + high) / 2f
-            if (Ease.smooth(mid) < target) low = mid else high = mid
-        }
-        return (low + high) / 2f
     }
 
     override fun onBackPressed(): Boolean {
