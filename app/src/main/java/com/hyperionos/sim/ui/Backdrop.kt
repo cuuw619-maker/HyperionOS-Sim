@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.RectF
 import com.hyperionos.engine.Surface
+import kotlin.math.max
 
 /**
  * Фон сцен: обои с телефона или градиент с подсветками, плюс затемнения
@@ -13,11 +14,17 @@ import com.hyperionos.engine.Surface
  * один `drawBitmap`. Именно из-за этого раньше и лагало: обои, два
  * радиальных градиента и две «шторки» пересоздавались каждый кадр.
  *
- * Отсюда же берётся размытая копия обоев для дока: сильно уменьшенные обои,
- * растянутые обратно, — это и есть блюр без RenderScript и без тяжёлых
- * проходов в кадре.
+ * Битмап рисуется шире экрана на [OVERSCAN] с каждой стороны — поэтому его
+ * можно сдвигать за пальцем при листании страниц (параллакс), не оставляя
+ * пустых полос по краям.
+ *
+ * Отсюда же берётся размытая копия обоев для дока и шторки: сильно
+ * уменьшенные обои, растянутые обратно, — это и есть блюр без RenderScript.
  */
 object Backdrop {
+
+    private const val OVERSCAN = 26f
+    private const val BLUR_WIDTH = 36
 
     private var cache: Bitmap? = null
     private var cacheWidth = 0
@@ -28,7 +35,19 @@ object Backdrop {
     private var mini: Bitmap? = null
     private var miniSource: Bitmap? = null
 
-    fun draw(surface: Surface, wallpaper: Bitmap?, width: Float, height: Float) {
+    private val coverRect = RectF()
+
+    /**
+     * Рисует фон. [shift] — сдвиг обоев в пикселях (параллакс при листании
+     * страниц), не больше [OVERSCAN] в любую сторону.
+     */
+    fun draw(
+        surface: Surface,
+        wallpaper: Bitmap?,
+        width: Float,
+        height: Float,
+        shift: Float = 0f,
+    ) {
         val w = width.toInt()
         val h = height.toInt()
         if (w <= 0 || h <= 0) return
@@ -47,7 +66,9 @@ object Backdrop {
                 cacheHadWallpaper = wallpaper != null
             }
         }
-        cache?.let { surface.bitmapAt(it, 0f, 0f) }
+        val overscan = surface.density.dp(OVERSCAN)
+        val offset = shift.coerceIn(-overscan, overscan)
+        cache?.let { surface.bitmapAt(it, -overscan + offset, 0f) }
     }
 
     /**
@@ -57,7 +78,7 @@ object Backdrop {
     fun blurredWallpaper(wallpaper: Bitmap?): Bitmap? {
         if (wallpaper == null) return null
         if (miniSource === wallpaper) return mini
-        val smallWidth = 36
+        val smallWidth = BLUR_WIDTH
         val smallHeight = (smallWidth.toFloat() * wallpaper.height / wallpaper.width)
             .toInt().coerceAtLeast(1)
         val small = Bitmap.createScaledBitmap(wallpaper, smallWidth, smallHeight, true)
@@ -65,6 +86,27 @@ object Backdrop {
         mini = small
         miniSource = wallpaper
         return small
+    }
+
+    /** Размытые обои на весь экран — фон шторки приложений. */
+    fun drawBlurred(
+        surface: Surface,
+        wallpaper: Bitmap?,
+        width: Float,
+        height: Float,
+        alpha: Int = 255,
+    ) {
+        val blur = blurredWallpaper(wallpaper) ?: return
+        val scale = max(width / blur.width, height / blur.height)
+        val drawWidth = blur.width * scale
+        val drawHeight = blur.height * scale
+        coverRect.set(
+            (width - drawWidth) / 2f,
+            (height - drawHeight) / 2f,
+            (width + drawWidth) / 2f,
+            (height + drawHeight) / 2f,
+        )
+        surface.bitmapInRect(blur, coverRect, alpha)
     }
 
     /** Сбрасывает кэш (сменились обои или размер экрана). */
@@ -78,11 +120,12 @@ object Backdrop {
     }
 
     private fun build(surface: Surface, wallpaper: Bitmap?, w: Int, h: Int): Bitmap {
-        val bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val overscan = surface.density.dp(OVERSCAN).toInt()
+        val bitmap = Bitmap.createBitmap(w + overscan * 2, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
         val real = surface.raw
         surface.begin(canvas)
-        paint(surface, wallpaper, w.toFloat(), h.toFloat())
+        paint(surface, wallpaper, (w + overscan * 2).toFloat(), h.toFloat())
         surface.begin(real)
         return bitmap
     }
@@ -120,6 +163,13 @@ object Backdrop {
             RectF(0f, height * 0.62f, width, height),
             0f, height * 0.62f, 0f, height,
             intArrayOf(0x00000000, 0x7A000000.toInt()),
+        )
+
+        // Мягкое свечение сверху: фон перестаёт быть плоской картинкой.
+        surface.gradientRect(
+            RectF(0f, 0f, width, height * 0.42f),
+            0f, 0f, width * 0.6f, height * 0.42f,
+            intArrayOf(0x1FFFFFFF, 0x00FFFFFF),
         )
     }
 }

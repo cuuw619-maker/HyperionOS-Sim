@@ -48,8 +48,11 @@ class AppScene(
     private var buttonPressed = false
 
     private var grabbing = false
-    private var grabStartProgress = 1f
     private var grabStartY = 0f
+    private var grabStartBottom = 0f
+    private var barGrab = false
+    private var barGrabOffset = 0f
+    private var touchingContent = false
     private var velocity: VelocityTracker? = null
 
     private val originRect = RectF()
@@ -58,7 +61,6 @@ class AppScene(
     private val windowRect = RectF()
     private val backButton = RectF()
     private val contentArea = RectF()
-    private val barTouch = RectF()
 
     init {
         val start = origin
@@ -107,7 +109,6 @@ class AppScene(
             w - density.dp(12f),
             h - density.dp(36f),
         )
-        barTouch.set(w / 2f - density.dp(120f), h - density.dp(78f), w / 2f + density.dp(120f), h)
 
         // Иконка рисуется один раз крупно и дальше только масштабируется:
         // в кадре анимации ни одного нового битмапа.
@@ -127,6 +128,7 @@ class AppScene(
     override fun update(dt: Float) {
         val animated = progress.update(dt)
         if (animated) requestFrame()
+        if (AppContent.update(dt)) requestFrame()
         if (closing && progress.isSettled() && !popped) {
             popped = true
             host.pop(this)
@@ -173,13 +175,15 @@ class AppScene(
         // чем окно схлопнется в иконку.
         if (ui >= 0.999f) {
             drawInterfaceClipped(surface, windowRect, corner)
-            return
+        } else if (ui > 0.002f) {
+            surface.layerAlpha(windowRect, (255f * ui).toInt()) {
+                drawInterfaceClipped(surface, windowRect, corner)
+            }
         }
-        if (ui <= 0.002f) return
 
-        surface.layerAlpha(windowRect, (255f * ui).toInt()) {
-            drawInterfaceClipped(surface, windowRect, corner)
-        }
+        // Полоса жестов живёт в экранных координатах и приклеена к низу
+        // окна: куда палец тянет окно, туда едет и она.
+        drawGestureBar(surface, windowRect, ui)
     }
 
     private fun drawInterfaceClipped(surface: Surface, window: RectF, corner: Float) {
@@ -204,7 +208,6 @@ class AppScene(
 
         drawHeader(surface)
         AppContent.draw(surface, density, theme, app.slug, contentArea)
-        drawGestureBar(surface, w, h)
     }
 
     private fun drawHeader(surface: Surface) {
@@ -233,18 +236,23 @@ class AppScene(
         )
     }
 
-    private fun drawGestureBar(surface: Surface, w: Float, h: Float) {
-        val pull = (1f - windowProgress()).coerceIn(0f, 1f)
-        val barWidth = density.dp(128f) * (1f + pull * 0.35f)
+    private fun drawGestureBar(surface: Surface, window: RectF, alpha: Float) {
+        if (alpha <= 0.05f) return
+        val w = width.toFloat()
+        if (w <= 0f) return
+        val scale = (window.width() / w).coerceIn(0.28f, 1f)
+        val barWidth = density.dp(128f) * scale
         val barHeight = density.dp(4.5f)
-        val centerY = h - density.dp(20f)
+        val centerX = window.centerX()
+        val centerY = window.bottom - density.dp(16f) * scale
+        val color = (0xE6 * alpha).toInt().coerceIn(0, 230).let { (it shl 24) or 0xFFFFFF }
         surface.roundRect(
-            w / 2f - barWidth / 2f,
+            centerX - barWidth / 2f,
             centerY - barHeight / 2f,
-            w / 2f + barWidth / 2f,
+            centerX + barWidth / 2f,
             centerY + barHeight / 2f,
             barHeight / 2f,
-            0xE6FFFFFF.toInt(),
+            color,
         )
     }
 
@@ -254,7 +262,16 @@ class AppScene(
     override fun wantsTouch(x: Float, y: Float): Boolean {
         if (windowProgress() >= 0.999f) return true
         computeWindow(Ease.smooth(windowProgress()))
-        return windowRect.contains(x, y) || barTouch.contains(x, y)
+        return windowRect.contains(x, y) || isOnBar(x, y)
+    }
+
+    private fun isOnBar(x: Float, y: Float): Boolean {
+        val w = width.toFloat()
+        if (w <= 0f) return false
+        val half = density.dp(120f) * (windowRect.width() / w).coerceAtLeast(0.3f)
+        val bottom = windowRect.bottom
+        return x >= windowRect.centerX() - half && x <= windowRect.centerX() + half &&
+            y >= bottom - density.dp(42f) && y <= bottom + density.dp(10f)
     }
 
     override fun onTouch(event: MotionEvent): Boolean {
@@ -270,27 +287,69 @@ class AppScene(
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
+                computeWindow(Ease.smooth(windowProgress()))
                 if (backButton.contains(event.x, event.y)) {
                     buttonPressed = true
+                } else if (isOnBar(event.x, event.y)) {
+                    startGrab(event, onBar = true)
                 } else {
-                    startGrab(event)
+                    val full = windowProgress() >= 0.995f
+                    val handled = full && contentArea.contains(event.x, event.y) &&
+                        AppContent.onTouch(
+                            app.slug,
+                            MotionEvent.ACTION_DOWN,
+                            event.x,
+                            event.y,
+                            contentArea,
+                            density,
+                            theme,
+                        )
+                    if (handled) {
+                        touchingContent = true
+                    } else {
+                        startGrab(event, onBar = false)
+                    }
                 }
                 requestFrame()
                 return true
             }
 
             MotionEvent.ACTION_MOVE -> {
+                if (touchingContent) return true
                 if (!grabbing) return true
                 velocity?.addMovement(event)
-                // Окно едет ровно за пальцем: на сколько палец ушёл вниз,
-                // на столько же вниз ушёл низ окна.
+                // Низ окна едет ровно туда, куда тянет палец: без «процентов»
+                // и без ускорения. Если тянут за полосу, окно держит ту же
+                // точку под пальцем, поэтому полоса не отстаёт.
+                val desiredBottom = if (barGrab) {
+                    event.y + barGrabOffset
+                } else {
+                    grabStartBottom + (event.y - grabStartY)
+                }
                 val travel = (height - originRect.bottom).coerceAtLeast(density.dp(90f))
-                progress.snap((grabStartProgress + (event.y - grabStartY) / travel).coerceIn(0f, 1f))
+                val linear = ((desiredBottom - originRect.bottom) / travel).coerceIn(0f, 1f)
+                progress.snap(inverseSmooth(linear))
                 requestFrame()
                 return true
             }
 
             MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                if (touchingContent) {
+                    touchingContent = false
+                    if (event.actionMasked == MotionEvent.ACTION_UP) {
+                        AppContent.onTouch(
+                            app.slug,
+                            MotionEvent.ACTION_UP,
+                            event.x,
+                            event.y,
+                            contentArea,
+                            density,
+                            theme,
+                        )
+                    }
+                    requestFrame()
+                    return true
+                }
                 if (grabbing) {
                     grabbing = false
                     var vy = 0f
@@ -308,8 +367,8 @@ class AppScene(
                     // уезжает в иконку, выше — доезжает до полного экрана.
                     val closeIt = when {
                         cancel -> value < 0.5f
-                        vy < -800f -> true
-                        vy > 800f -> false
+                        vy > 800f -> true
+                        vy < -800f -> false
                         else -> value < 0.5f
                     }
                     if (closeIt) close() else open()
@@ -330,14 +389,30 @@ class AppScene(
         return true
     }
 
-    private fun startGrab(event: MotionEvent) {
+    private fun startGrab(event: MotionEvent, onBar: Boolean) {
         grabbing = true
+        barGrab = onBar
+        touchingContent = false
+        computeWindow(Ease.smooth(windowProgress()))
         grabStartY = event.y
-        grabStartProgress = windowProgress()
+        grabStartBottom = windowRect.bottom
+        barGrabOffset = windowRect.bottom - event.y
         closing = false
         popped = false
         velocity?.recycle()
         velocity = VelocityTracker.obtain().also { it.addMovement(event) }
+    }
+
+    /** Обратная функция к Ease.smooth: из положения окна в прогресс пружины. */
+    private fun inverseSmooth(value: Float): Float {
+        var low = 0f
+        var high = 1f
+        val target = value.coerceIn(0f, 1f)
+        for (i in 0 until 16) {
+            val mid = (low + high) / 2f
+            if (Ease.smooth(mid) < target) low = mid else high = mid
+        }
+        return (low + high) / 2f
     }
 
     override fun onBackPressed(): Boolean {

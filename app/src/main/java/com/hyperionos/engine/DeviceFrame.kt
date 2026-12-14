@@ -50,6 +50,9 @@ class DeviceFrame @JvmOverloads constructor(
     private var chromeHeight = 0
 
     init {
+        // FrameLayout по умолчанию не вызывает onDraw: без флага корпус
+        // вообще не рисовался бы и рамки было бы не видно.
+        setWillNotDraw(false)
         clipChildren = true
         clipToPadding = false
         elevation = density.dp(24f)

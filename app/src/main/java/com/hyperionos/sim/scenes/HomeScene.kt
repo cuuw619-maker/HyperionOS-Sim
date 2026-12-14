@@ -16,7 +16,6 @@ import com.hyperionos.sim.data.SimApp
 import com.hyperionos.sim.data.SystemStatus
 import com.hyperionos.sim.ui.Backdrop
 import kotlin.math.abs
-import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
@@ -48,7 +47,6 @@ class HomeScene : Scene() {
     private val dockRect = RectF()
 
     private val labelCache = HashMap<String, String>()
-    private val dockCover = RectF()
 
     private var downX = 0f
     private var downY = 0f
@@ -82,7 +80,9 @@ class HomeScene : Scene() {
         val w = width.toFloat()
         val h = height.toFloat()
 
-        Backdrop.draw(surface, wallpaper, w, h)
+        // Обои чуть отстают от страниц: параллакс при листании.
+        val fraction = pager.value - pager.value.roundToInt()
+        Backdrop.draw(surface, wallpaper, w, h, -(fraction * density.dp(52f)))
 
         SystemStatus.refresh(context)
         statusBar.draw(surface, w, density.dp(46f), SystemStatus.state)
@@ -159,21 +159,9 @@ class HomeScene : Scene() {
 
         // Блюр: те же обои, сильно уменьшенные и растянутые обратно, поэтому
         // в доке видно размытое продолжение того, что за ним.
-        val blur = Backdrop.blurredWallpaper(wallpaper)
-        if (blur != null) {
-            val w = width.toFloat()
-            val h = height.toFloat()
-            val scale = max(w / blur.width, h / blur.height)
-            val drawWidth = blur.width * scale
-            val drawHeight = blur.height * scale
-            dockCover.set(
-                (w - drawWidth) / 2f,
-                (h - drawHeight) / 2f,
-                (w + drawWidth) / 2f,
-                (h + drawHeight) / 2f,
-            )
+        if (Backdrop.blurredWallpaper(wallpaper) != null) {
             surface.clipRound(dockRect, radius) {
-                surface.bitmapInRect(blur, dockCover)
+                Backdrop.drawBlurred(surface, wallpaper, width.toFloat(), height.toFloat())
                 surface.fillRect(dockRect, 0x4D0A0E14.toInt())
                 surface.fillRect(dockRect, 0x14FFFFFF)
             }

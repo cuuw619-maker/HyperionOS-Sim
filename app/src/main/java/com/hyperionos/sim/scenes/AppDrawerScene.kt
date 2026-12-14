@@ -1,5 +1,6 @@
 package com.hyperionos.sim.scenes
 
+import android.graphics.Bitmap
 import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.VelocityTracker
@@ -14,6 +15,7 @@ import com.hyperionos.sim.data.Apps
 import com.hyperionos.sim.data.AssetStore
 import com.hyperionos.sim.data.SimApp
 import com.hyperionos.sim.data.SystemStatus
+import com.hyperionos.sim.ui.Backdrop
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
@@ -48,6 +50,7 @@ class AppDrawerScene(startProgress: Float) : Scene() {
     private var dragging = false
     private var pressed: Target? = null
     private var appCount = 0
+    private var wallpaper: Bitmap? = null
     private var downX = 0f
     private var downY = 0f
     private var velocity: VelocityTracker? = null
@@ -55,6 +58,7 @@ class AppDrawerScene(startProgress: Float) : Scene() {
     override fun onAttach() {
         statusBar = StatusBar(density)
         edgeBack = EdgeBackGesture(density)
+        wallpaper = AssetStore.wallpaper()
         panel.to(1f, 380f, 36f)
         requestFrame()
     }
@@ -115,7 +119,17 @@ class AppDrawerScene(startProgress: Float) : Scene() {
         val progress = panel.value
         val top = panelTop()
 
-        surface.fillRect(0f, 0f, w, h, Colors.withAlpha(0xFF000000.toInt(), 0.55f * progress))
+        // Стол за шторкой не просто темнеет: он размывается, как в настоящей ОС.
+        if (progress > 0.005f) {
+            Backdrop.drawBlurred(
+                surface,
+                wallpaper,
+                w,
+                h,
+                (205 * progress).toInt().coerceIn(0, 255),
+            )
+            surface.fillRect(0f, 0f, w, h, Colors.withAlpha(0xFF000000.toInt(), 0.45f * progress))
+        }
 
         panelRect.set(0f, top, w, h + density.dp(40f))
         surface.roundRect(panelRect, density.dp(32f), 0xF2101218.toInt())
