@@ -4,7 +4,9 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
 import android.view.MotionEvent
+import com.hyperionos.engine.Colors
 import com.hyperionos.engine.Density
+import com.hyperionos.engine.Ease
 import com.hyperionos.engine.Surface
 import com.hyperionos.engine.Theme
 import com.hyperionos.sim.data.SystemStatus
@@ -21,17 +23,19 @@ import kotlin.math.sin
 /**
  * Содержимое экранов приложений: у каждого своё, настоящее и живое.
  *
- * Состояние (набранный номер, выражение калькулятора, переключатели,
- * открытый чат, трек музыки и т.д.) хранится здесь и переживает закрытие
- * приложения. Разметка одна и та же для рисования и для попаданий пальцем:
- * касание в [onTouch] меняет состояние, [update] двигает анимации.
+ * Состояние хранится здесь и переживает закрытие приложения. Разметка одна
+ * и та же для рисования и для попаданий пальцем; касание в [onTouch] меняет
+ * состояние, [update] двигает все переходы — переключатели, вкладки, шторку
+ * клавиатуры и страницу «О телефоне» — пружинно, а не рывком.
  */
 object AppContent {
 
     private const val CARD = 0xFF171B23.toInt()
+    private const val CARD_SOFT = 0xFF1B202A.toInt()
     private const val ROW = 0xFF1E2430.toInt()
     private const val ROW_ALT = 0xFF232A38.toInt()
     private const val MUTED = 0xFFAEB6C2.toInt()
+    private const val DIVIDER = 0xFF262C37.toInt()
 
     private data class Chat(
         val name: String,
@@ -41,9 +45,17 @@ object AppContent {
         val unread: Int,
     )
 
-    private class Setting(val title: String, val value: String, val on: Boolean)
+    private class Message(val text: String, val mine: Boolean, val time: String)
 
-    private class FileRow(val name: String, val meta: String, val color: Int)
+    private class Setting(
+        val title: String,
+        val value: String,
+        val on: Boolean,
+        val glyph: String,
+        val switch: Boolean,
+    )
+
+    private class FileRow(val name: String, val meta: String, val color: Int, val glyph: String)
 
     private class Track(
         val title: String,
@@ -62,55 +74,65 @@ object AppContent {
         Chat("Друзья", "В субботу гуляем?", "Вчера", 0xFF5EEAD4.toInt(), 1),
     )
 
-    private val CHAT_SCRIPTS = arrayOf(
+    private val CHAT_HISTORY = arrayOf(
         arrayOf(
-            "Привет! Как дела?" to false,
-            "Привет! Всё отлично, ты как?" to true,
-            "Тоже хорошо. Может, встретимся вечером?" to false,
+            Message("Привет! Как дела?", false, "12:01"),
+            Message("Привет! Всё отлично, а у тебя?", true, "12:03"),
+            Message("Тоже хорошо. Может, встретимся вечером?", false, "12:04"),
         ),
         arrayOf(
-            "Скинул файлы, посмотри" to false,
-            "Спасибо, уже открываю" to true,
-            "Если что-то не так — напиши" to false,
+            Message("Скинул файлы, посмотри", false, "11:29"),
+            Message("Спасибо, уже открываю", true, "11:31"),
+            Message("Если что-то не так — напиши", false, "11:32"),
         ),
         arrayOf(
-            "Созвон в 15:00" to false,
-            "Понял, буду" to true,
-            "Не забудь подготовить отчёт" to false,
+            Message("Созвон в 15:00", false, "10:12"),
+            Message("Понял, буду", true, "10:15"),
+            Message("Подготовь, пожалуйста, отчёт", false, "10:18"),
         ),
         arrayOf(
-            "Не забудь позвонить" to false,
-            "Обязательно позвоню вечером" to true,
-            "Хорошо, жду" to false,
+            Message("Не забудь позвонить", false, "09:45"),
+            Message("Обязательно позвоню вечером", true, "09:46"),
+            Message("Хорошо, жду", false, "09:47"),
         ),
         arrayOf(
-            "Заказ будет через час" to false,
-            "Спасибо, жду" to true,
-            "Курьер позвонит заранее" to false,
+            Message("Заказ будет через час", false, "Вчера"),
+            Message("Спасибо, жду", true, "Вчера"),
+            Message("Курьер позвонит заранее", false, "Вчера"),
         ),
         arrayOf(
-            "В субботу гуляем?" to false,
-            "Давай! Во сколько?" to true,
-            "В 18:00 у парка" to false,
+            Message("В субботу гуляем?", false, "Вчера"),
+            Message("Давай! Во сколько?", true, "Вчера"),
+            Message("В 18:00 у парка", false, "Вчера"),
         ),
     )
+
+    private val conversations = Array(CHATS.size) { index ->
+        ArrayList<Message>().apply { addAll(CHAT_HISTORY[index]) }
+    }
+    private val inputs = Array(CHATS.size) { StringBuilder() }
+    private val unread = IntArray(CHATS.size) { CHATS[it].unread }
+    private val lastTexts = Array(CHATS.size) { CHATS[it].text }
+    private val lastTimes = Array(CHATS.size) { CHATS[it].time }
 
     private val SETTINGS = listOf(
-        Setting("Wi-Fi", "hyperion_5G", true),
-        Setting("Bluetooth", "Наушники", true),
-        Setting("Мобильная сеть", "5G", true),
-        Setting("Экран", "Авто-яркость", true),
-        Setting("Звук", "70%", true),
-        Setting("Батарея", "Экономия заряда", false),
-        Setting("О системе", "HyperionOS 1.0", false),
+        Setting("Wi-Fi", "Домашняя сеть", true, "wifi", true),
+        Setting("Bluetooth", "Наушники", true, "bluetooth", true),
+        Setting("Мобильная сеть", "5G", true, "cellular", true),
+        Setting("Экран", "Авто-яркость", true, "display", true),
+        Setting("Звук", "70%", true, "volume", true),
+        Setting("Батарея", "87% · до вечера", true, "battery", true),
+        Setting("О телефоне", "iQOO Z10 Turbo Pro", true, "info", false),
     )
+    private val SETTING_SECTIONS = intArrayOf(0, 3, 6)
+    private val SETTING_SECTION_TITLES = arrayOf("СЕТЬ", "СИСТЕМА", "УСТРОЙСТВО")
 
     private val FILES = listOf(
-        FileRow("DCIM", "1 240 файлов · 8,4 ГБ", 0xFF60A5FA.toInt()),
-        FileRow("Download", "316 файлов · 2,1 ГБ", 0xFF4ADE80.toInt()),
-        FileRow("Documents", "84 файла · 640 МБ", 0xFFFBBF24.toInt()),
-        FileRow("Music", "512 файлов · 3,8 ГБ", 0xFFC4B5FD.toInt()),
-        FileRow("Pictures", "2 106 файлов · 12,7 ГБ", 0xFFFB7185.toInt()),
+        FileRow("DCIM", "1 240 файлов · 8,4 ГБ", 0xFF2F6FB8.toInt(), "photo"),
+        FileRow("Download", "316 файлов · 2,1 ГБ", 0xFF2E7D5A.toInt(), "download"),
+        FileRow("Documents", "84 файла · 640 МБ", 0xFF9A7B2E.toInt(), "text"),
+        FileRow("Music", "512 файлов · 3,8 ГБ", 0xFF6B4B9A.toInt(), "music"),
+        FileRow("Pictures", "2 106 файлов · 12,7 ГБ", 0xFF9A3B55.toInt(), "album"),
     )
 
     private val FOLDER_FILES = arrayOf(
@@ -174,17 +196,42 @@ object AppContent {
         arrayOf("4", "5", "6", "−"), arrayOf("1", "2", "3", "+"),
         arrayOf("0", ".", "="),
     )
+    private val OPERATORS = setOf("÷", "×", "−", "+", "=")
+
+    private val KB_ROWS = arrayOf(
+        "йцукенгшщзхъ",
+        "фывапролджэ",
+        "ячсмитьбю",
+    )
+
+    // "О телефоне" — строка значения и подпись справа, как в системных настройках.
+    private val ABOUT_ROWS = arrayOf(
+        "iQOO Z10 Turbo Pro" to "Название устройства",
+        "Snapdragon 8s Gen 4" to "Процессор",
+        "3,21 ГГц · 8 ядер" to "Частота",
+        "12 ГБ" to "ОЗУ",
+        "256 ГБ" to "Память телефона",
+        "20 ГБ" to "Сжатие памяти",
+        "vivo Q1 · 7000 мА·ч" to "Чип и батарея",
+    )
+
     private val PHOTO_COLORS = intArrayOf(
         0xFF1F3A5F.toInt(), 0xFF3B2B52.toInt(), 0xFF2B4A3F.toInt(),
         0xFF52392B.toInt(), 0xFF2C3550.toInt(), 0xFF4A2B3B.toInt(),
         0xFF243C4A.toInt(), 0xFF3A4A24.toInt(), 0xFF3F2F4A.toInt(),
     )
 
+    private val ALBUM_NAMES = arrayOf("Камера", "Скриншоты", "Загрузки", "Избранное")
+    private val ALBUM_COUNTS = arrayOf("428 фото", "126 фото", "64 фото", "18 фото")
+    private val ALBUM_COLORS = arrayOf(
+        0xFF35507A.toInt(), 0xFF53406B.toInt(), 0xFF2F5A4B.toInt(), 0xFF6A4436.toInt(),
+    )
+
     private val box = RectF()
     private val cell = RectF()
     private val line = Path()
 
-    // --- Состояние приложений -------------------------------------------
+    // --- Состояние -------------------------------------------------------
 
     private val phoneDigits = StringBuilder()
     private var calling = false
@@ -196,14 +243,19 @@ object AppContent {
     private var calcFresh = true
     private var calcExpr = ""
 
+    private var messagesTab = 0
+    private var messagesTabAnim = 0f
     private var openChat = -1
-    private val unread = IntArray(CHATS.size) { CHATS[it].unread }
-    private val sentReply = BooleanArray(CHATS.size)
+    private var keyboardOpen = false
+    private var keyboardAnim = 0f
 
+    private var galleryTab = 0
+    private var galleryTabAnim = 0f
     private var openPhoto = -1
 
-    private val settingOn = BooleanArray(SETTINGS.size) { SETTINGS[it].on }
-    private var aboutOpen = false
+    private var settingsPage = 0
+    private var aboutAnim = 0f
+    private val switchAnim = FloatArray(SETTINGS.size) { if (SETTINGS[it].on) 1f else 0f }
 
     private var alarmOn = true
 
@@ -222,10 +274,6 @@ object AppContent {
 
     // --- Ввод ------------------------------------------------------------
 
-    /**
-     * Возвращает true, если касание попало в элемент управления и состояние
-     * изменилось. Тогда сцена не начинает тащить окно пальцем.
-     */
     fun onTouch(
         slug: String,
         action: Int,
@@ -251,9 +299,26 @@ object AppContent {
         }
     }
 
-    /** Кадровая анимация (музыка, секундомер вызова, стрелка компаса). */
+    /** Кадровая анимация: пружины переключателей, вкладок, клавиатуры. */
     fun update(dt: Float): Boolean {
         var active = false
+        val step = min(1f, dt * 15f)
+
+        for (index in SETTINGS.indices) {
+            val target = if (settingOnTarget(index)) 1f else 0f
+            val diff = target - switchAnim[index]
+            if (abs(diff) > 0.002f) {
+                switchAnim[index] += diff * step
+                active = true
+            } else if (switchAnim[index] != target) {
+                switchAnim[index] = target
+            }
+        }
+        active = animate(messagesTab.toFloat(), messagesTabAnim, step) { messagesTabAnim = it } || active
+        active = animate(galleryTab.toFloat(), galleryTabAnim, step) { galleryTabAnim = it } || active
+        active = animate(if (keyboardOpen) 1f else 0f, keyboardAnim, step) { keyboardAnim = it } || active
+        active = animate(if (settingsPage == 1) 1f else 0f, aboutAnim, step) { aboutAnim = it } || active
+
         if (playing) {
             val duration = TRACKS[track].seconds.toFloat()
             position += dt / duration
@@ -276,6 +341,110 @@ object AppContent {
             active = true
         }
         return active
+    }
+
+    private inline fun animate(target: Float, value: Float, step: Float, set: (Float) -> Unit): Boolean {
+        val diff = target - value
+        return if (abs(diff) > 0.002f) {
+            set(value + diff * step)
+            true
+        } else {
+            if (value != target) set(target)
+            false
+        }
+    }
+
+    private var settingsOn = BooleanArray(SETTINGS.size) { SETTINGS[it].on }
+
+    private fun settingOnTarget(index: Int): Boolean = settingsOn[index]
+
+    /** Системная кнопка «назад»: сначала закрывает вложенные экраны. */
+    fun onBack(slug: String): Boolean {
+        return when (slug) {
+            "settings" -> if (settingsPage != 0) {
+                settingsPage = 0
+                true
+            } else false
+            "messages" -> when {
+                keyboardOpen -> {
+                    keyboardOpen = false
+                    true
+                }
+                openChat >= 0 -> {
+                    openChat = -1
+                    true
+                }
+                else -> false
+            }
+            "gallery" -> when {
+                openPhoto >= 0 -> {
+                    openPhoto = -1
+                    true
+                }
+                galleryTab != 0 -> {
+                    galleryTab = 0
+                    true
+                }
+                else -> false
+            }
+            "files" -> if (openFolder >= 0) {
+                openFolder = -1
+                selectedFile = -1
+                true
+            } else false
+            else -> false
+        }
+    }
+
+    /** Сброс приложения из выпадающего меню. */
+    fun reset(slug: String) {
+        when (slug) {
+            "phone" -> {
+                phoneDigits.setLength(0)
+                calling = false
+                callSeconds = 0f
+            }
+            "calculator" -> {
+                calcValue = "0"
+                calcAcc = 0.0
+                calcOp = null
+                calcFresh = true
+                calcExpr = ""
+            }
+            "messages" -> {
+                openChat = -1
+                keyboardOpen = false
+                for (input in inputs) input.setLength(0)
+                for (index in unread.indices) unread[index] = CHATS[index].unread
+            }
+            "gallery" -> {
+                openPhoto = -1
+                galleryTab = 0
+            }
+            "settings" -> {
+                settingsPage = 0
+                for (index in settingsOn.indices) settingsOn[index] = SETTINGS[index].on
+                for (index in switchAnim.indices) switchAnim[index] = if (SETTINGS[index].on) 1f else 0f
+            }
+            "clock" -> alarmOn = true
+            "files" -> {
+                openFolder = -1
+                selectedFile = -1
+            }
+            "music" -> {
+                playing = false
+                track = 0
+                position = 0f
+            }
+            "calendar" -> {
+                monthShift = 0
+                selectedDay = -1
+            }
+            "compass" -> {
+                heading = 42f
+                targetHeading = 42f
+            }
+        }
     }
 
     // --- Рисование -------------------------------------------------------
@@ -326,9 +495,7 @@ object AppContent {
             )
         } else if (number.isNotEmpty()) {
             val back = backspaceRect(area, density)
-            surface.textCentered(
-                "⌫", back.centerX(), back.centerY(), density.sp(20f), MUTED,
-            )
+            Glyphs.draw(surface, "close", back.centerX(), back.centerY(), density.dp(18f), MUTED)
         }
 
         val side = density.dp(18f)
@@ -351,13 +518,10 @@ object AppContent {
 
         val callY = area.bottom - density.dp(34f)
         surface.circle(cx, callY, density.dp(30f), if (calling) 0xFFEF4444.toInt() else theme.accent)
-        // Трубка: спинка и «динамик».
-        box.set(cx - density.dp(11f), callY - density.dp(6f), cx + density.dp(11f), callY + density.dp(7f))
-        surface.strokeRoundRect(box, density.dp(7f), density.dp(3.5f), theme.onAccent)
-        surface.roundRect(
-            cx - density.dp(4f), callY - density.dp(11f),
-            cx + density.dp(4f), callY - density.dp(8f),
-            density.dp(1.5f), theme.onAccent,
+        Glyphs.draw(
+            surface,
+            if (calling) "close" else "phone",
+            cx, callY, density.dp(24f), theme.onAccent,
         )
     }
 
@@ -400,16 +564,12 @@ object AppContent {
         val cellWidth = (area.width() - side * 2f) / 3f
         val cellHeight = min(density.dp(64f), (area.bottom - keypadTop - density.dp(96f)) / 4f)
         if (y < keypadTop || y > keypadTop + cellHeight * 4f) return false
+        if (x < area.left + side || x >= area.left + side + cellWidth * 3f) return false
         val column = ((x - area.left - side) / cellWidth).toInt()
         val row = ((y - keypadTop) / cellHeight).toInt()
         if (column !in 0..2 || row !in 0..3) return false
-        if (inRect(area.left, area.top, area.right, area.bottom, x, y) &&
-            x >= area.left + side && x < area.left + side + cellWidth * 3f
-        ) {
-            if (phoneDigits.length < 14) phoneDigits.append(KEYPAD[row][column])
-            return true
-        }
-        return false
+        if (phoneDigits.length < 14) phoneDigits.append(KEYPAD[row][column])
+        return true
     }
 
     // --- Сообщения -------------------------------------------------------
@@ -419,52 +579,67 @@ object AppContent {
             drawChat(surface, density, theme, area)
             return
         }
-        val rowHeight = density.dp(66f)
-        var top = area.top + density.dp(4f)
-        for ((index, chat) in CHATS.withIndex()) {
+        drawTabs(
+            surface, density, theme, area,
+            arrayOf("Все", "Непрочитанные"), messagesTabAnim,
+        )
+        val rowHeight = density.dp(64f)
+        val listTop = area.top + density.dp(46f)
+        val filtered = ArrayList<Int>()
+        for (index in CHATS.indices) {
+            if (messagesTab == 0 || unread[index] > 0) filtered.add(index)
+        }
+        if (filtered.isEmpty()) {
+            Glyphs.draw(
+                surface, "chat", area.centerX(), area.centerY() - density.dp(16f),
+                density.dp(42f), 0x55FFFFFF,
+            )
+            surface.textCentered(
+                "Нет непрочитанных сообщений",
+                area.centerX(), area.centerY() + density.dp(24f),
+                density.sp(12.5f), MUTED,
+            )
+            return
+        }
+        var top = listTop
+        for (index in filtered) {
             if (top + rowHeight > area.bottom) break
-            if (index == 0) {
-                box.set(area.left, top, area.right, top + rowHeight)
-                surface.roundRect(box, density.dp(18f), CARD)
-            }
+            val chat = CHATS[index]
             val avatar = density.dp(22f)
             val avatarCx = area.left + density.dp(16f) + avatar
             val avatarCy = top + rowHeight / 2f
             surface.circle(avatarCx, avatarCy, avatar, chat.color)
             surface.textCentered(
-                chat.name.take(1),
-                avatarCx, avatarCy, density.sp(16f), 0xFF10131A.toInt(), bold = true,
+                chat.name.take(1), avatarCx, avatarCy, density.sp(16f), 0xFF10131A.toInt(), bold = true,
             )
 
             val textLeft = avatarCx + avatar + density.dp(12f)
             surface.text(
-                chat.name, textLeft, top + density.dp(26f),
+                chat.name, textLeft, top + density.dp(25f),
                 density.sp(14f), theme.textPrimary, bold = true,
             )
             surface.text(
-                chat.text, textLeft, top + density.dp(46f),
-                density.sp(11.5f), MUTED,
+                surface.ellipsize(lastTexts[index], area.width() * 0.62f, density.sp(11.5f)),
+                textLeft, top + density.dp(44f), density.sp(11.5f), MUTED,
             )
             surface.text(
-                chat.time, area.right - density.dp(16f), top + density.dp(24f),
+                lastTimes[index], area.right - density.dp(16f), top + density.dp(23f),
                 density.sp(10.5f), MUTED, align = Paint.Align.RIGHT,
             )
 
             val badge = unread[index]
             if (badge > 0) {
                 val bx = area.right - density.dp(16f) - density.dp(9f)
-                val by = top + density.dp(44f)
+                val by = top + density.dp(42f)
                 surface.circle(bx, by, density.dp(9f), theme.accent)
                 surface.textCentered(
                     badge.toString(), bx, by, density.sp(10f), theme.onAccent, bold = true,
                 )
             }
-
-            if (index < CHATS.size - 1) {
+            if (index != filtered.last()) {
                 surface.fillRect(
                     textLeft, top + rowHeight - density.dp(1f),
-                    area.right - density.dp(16f), top + rowHeight,
-                    0xFF232833.toInt(),
+                    area.right - density.dp(16f), top + rowHeight, DIVIDER,
                 )
             }
             top += rowHeight
@@ -473,14 +648,11 @@ object AppContent {
 
     private fun drawChat(surface: Surface, density: Density, theme: Theme, area: RectF) {
         val chat = CHATS[openChat]
-        // Шапка чата с кнопкой «назад».
         val back = RectF(
             area.left, area.top,
             area.left + density.dp(40f), area.top + density.dp(36f),
         )
-        surface.circle(
-            back.centerX(), back.centerY(), density.dp(16f), 0x1FFFFFFF,
-        )
+        surface.circle(back.centerX(), back.centerY(), density.dp(16f), 0x1FFFFFFF)
         line.reset()
         line.moveTo(back.centerX() + density.dp(2.5f), back.centerY() - density.dp(5f))
         line.lineTo(back.centerX() - density.dp(2.5f), back.centerY())
@@ -490,70 +662,262 @@ object AppContent {
             chat.name, area.left + density.dp(48f), area.top + density.dp(21f),
             density.sp(15f), theme.textPrimary, bold = true,
         )
+        surface.text(
+            if (keyboardOpen) "печатает…" else "в сети",
+            area.right - density.dp(4f), area.top + density.dp(21f),
+            density.sp(10.5f), MUTED, align = Paint.Align.RIGHT,
+        )
 
-        val inputTop = area.bottom - density.dp(44f)
-        val bottomLimit = inputTop - density.dp(8f)
+        val kb = keyboardAnim * density.dp(198f)
+        val inputTop = area.bottom - kb - density.dp(46f)
+        val inputBottom = area.bottom - kb - density.dp(6f)
+        val listTop = area.top + density.dp(44f)
+        val listBottom = inputTop - density.dp(8f)
+        drawChatMessages(surface, density, theme, area, listTop, listBottom)
+
+        // Поле ввода.
+        box.set(area.left + density.dp(2f), inputTop, area.right - density.dp(2f), inputBottom)
+        surface.roundRect(box, density.dp(19f), ROW)
+        val typed = inputs[openChat].toString()
+        surface.text(
+            if (typed.isEmpty()) {
+                if (keyboardOpen) "Введите сообщение" else "Написать сообщение…"
+            } else {
+                surface.ellipsize(typed, box.width() - density.dp(70f), density.sp(12f))
+            },
+            box.left + density.dp(16f), box.centerY() + density.sp(4f),
+            density.sp(12f),
+            if (typed.isEmpty()) MUTED else theme.textPrimary,
+        )
+        val sendCx = box.right - density.dp(19f)
+        surface.circle(sendCx, box.centerY(), density.dp(15f), theme.accent)
+        Glyphs.draw(surface, "send", sendCx, box.centerY(), density.dp(14f), theme.onAccent)
+
+        if (keyboardAnim > 0.01f) drawKeyboard(surface, density, theme, area)
+    }
+
+    private fun drawChatMessages(
+        surface: Surface,
+        density: Density,
+        theme: Theme,
+        area: RectF,
+        topLimit: Float,
+        bottomLimit: Float,
+    ) {
         val size = density.sp(12.5f)
         val lineHeight = density.dp(17f)
         val padH = density.dp(11f)
-        val padV = density.dp(8f)
+        val padV = density.dp(10f)
         val maxTextWidth = area.width() * 0.62f
+        val gap = density.dp(8f)
+        val messages = conversations[openChat]
+        if (messages.isEmpty()) {
+            surface.textCentered(
+                "Начните переписку", area.centerX(), (topLimit + bottomLimit) / 2f,
+                density.sp(12f), MUTED,
+            )
+            return
+        }
 
-        var y = area.top + density.dp(48f)
-        val script = CHAT_SCRIPTS[openChat % CHAT_SCRIPTS.size]
-        val total = script.size + if (sentReply[openChat]) 1 else 0
-        for (index in 0 until total) {
-            val mine: Boolean
-            val text: String
-            if (index < script.size) {
-                text = script[index].first
-                mine = script[index].second
-            } else {
-                text = "Хорошо, договорились 👍"
-                mine = true
-            }
-            val lines = wrapText(surface, text, maxTextWidth, size)
+        val drawn = ArrayList<Message>()
+        val heights = ArrayList<Float>()
+        var total = 0f
+        for (index in messages.indices.reversed()) {
+            val message = messages[index]
+            val lines = wrapText(surface, message.text, maxTextWidth, size)
+            val height = lines.size * lineHeight + padV * 2f
+            if (total + height + gap > bottomLimit - topLimit && drawn.isNotEmpty()) break
+            drawn.add(0, message)
+            heights.add(0, height)
+            total += height + gap
+        }
+        var y = (bottomLimit - total + gap).coerceAtLeast(topLimit)
+        for ((index, message) in drawn.withIndex()) {
+            val lines = wrapText(surface, message.text, maxTextWidth, size)
             var textWidth = 0f
-            for (row in lines) {
-                textWidth = maxOf(textWidth, surface.textWidth(row, size))
-            }
+            for (row in lines) textWidth = maxOf(textWidth, surface.textWidth(row, size))
             val bubbleWidth = textWidth + padH * 2f
-            val bubbleHeight = lines.size * lineHeight + padV * 2f
-            if (y + bubbleHeight > bottomLimit) break
-            val left = if (mine) {
+            val bubbleHeight = heights[index]
+            val left = if (message.mine) {
                 area.right - density.dp(4f) - bubbleWidth
             } else {
                 area.left + density.dp(4f)
             }
             box.set(left, y, left + bubbleWidth, y + bubbleHeight)
-            surface.roundRect(
-                box, density.dp(14f),
-                if (mine) theme.accent else ROW,
-            )
-            val color = if (mine) theme.onAccent else theme.textPrimary
+            surface.roundRect(box, density.dp(14f), if (message.mine) theme.accent else ROW)
+            val color = if (message.mine) theme.onAccent else theme.textPrimary
             for ((rowIndex, rowText) in lines.withIndex()) {
                 surface.text(
-                    rowText,
-                    left + padH,
+                    rowText, left + padH,
                     y + padV + lineHeight * rowIndex + size * 0.82f,
-                    size,
-                    color,
+                    size, color,
                 )
             }
-            y += bubbleHeight + density.dp(8f)
+            surface.text(
+                message.time,
+                if (message.mine) box.right - density.dp(6f) else box.right - density.dp(6f),
+                y + bubbleHeight - density.dp(1f),
+                density.sp(8f),
+                if (message.mine) Colors.withAlpha(theme.onAccent, 0.55f) else 0x66FFFFFF,
+                align = Paint.Align.RIGHT,
+            )
+            y += bubbleHeight + gap
+        }
+    }
+
+    private fun drawKeyboard(surface: Surface, density: Density, theme: Theme, area: RectF) {
+        val kb = keyboardAnim * density.dp(198f)
+        val top = area.bottom - kb
+        surface.fillRect(area.left, top, area.right, area.bottom, 0xF20B0E14.toInt())
+        surface.fillRect(area.left, top, area.right, top + density.dp(1f), 0x1FFFFFFF)
+
+        val side = density.dp(6f)
+        val gap = density.dp(5f)
+        val rowHeight = density.dp(38f)
+        val startTop = top + density.dp(8f)
+        val usable = area.width() - side * 2f
+
+        for (rowIndex in KB_ROWS.indices) {
+            val text = KB_ROWS[rowIndex]
+            val keyWidth = (usable - gap * (text.length - 1)) / text.length
+            val rowTop = startTop + (rowHeight + gap) * rowIndex
+            for (column in text.indices) {
+                val left = area.left + side + column * (keyWidth + gap)
+                cell.set(left, rowTop, left + keyWidth, rowTop + rowHeight)
+                surface.roundRect(cell, density.dp(7f), ROW)
+                surface.textCentered(
+                    text[column].toString(), cell.centerX(), cell.centerY(),
+                    density.sp(14f), theme.textPrimary,
+                )
+            }
         }
 
-        // Поле ввода и кнопка отправки (отправляет готовый ответ).
-        box.set(area.left + density.dp(2f), inputTop, area.right - density.dp(2f), area.bottom - density.dp(6f))
-        surface.roundRect(box, density.dp(19f), ROW)
-        surface.text(
-            if (sentReply[openChat]) "Сообщение отправлено" else "Написать сообщение…",
-            box.left + density.dp(16f), box.centerY() + density.sp(4f),
-            density.sp(12f), MUTED,
+        val rowTop = startTop + (rowHeight + gap) * 3
+        val spaceWidth = usable * 0.55f
+        val backWidth = usable * 0.18f
+        val sendWidth = usable - spaceWidth - backWidth - gap * 2f
+        cell.set(area.left + side, rowTop, area.left + side + spaceWidth, rowTop + rowHeight)
+        surface.roundRect(cell, density.dp(7f), ROW)
+        surface.textCentered("пробел", cell.centerX(), cell.centerY(), density.sp(11f), MUTED)
+
+        val backLeft = cell.right + gap
+        cell.set(backLeft, rowTop, backLeft + backWidth, rowTop + rowHeight)
+        surface.roundRect(cell, density.dp(7f), ROW)
+        Glyphs.draw(surface, "close", cell.centerX(), cell.centerY(), density.dp(15f), theme.textPrimary)
+
+        val sendLeft = cell.right + gap
+        cell.set(sendLeft, rowTop, sendLeft + sendWidth, rowTop + rowHeight)
+        surface.roundRect(cell, density.dp(7f), theme.accent)
+        Glyphs.draw(surface, "send", cell.centerX(), cell.centerY(), density.dp(15f), theme.onAccent)
+    }
+
+    private fun touchMessages(
+        x: Float,
+        y: Float,
+        area: RectF,
+        density: Density,
+        theme: Theme,
+    ): Boolean {
+        if (openChat in CHATS.indices) {
+            if (keyboardAnim > 0.5f) {
+                val kbTop = area.bottom - keyboardAnim * density.dp(198f)
+                if (y >= kbTop) {
+                    handleKeyboardTouch(x, y, area, density)
+                    return true
+                }
+            }
+            val back = RectF(
+                area.left, area.top,
+                area.left + density.dp(40f), area.top + density.dp(36f),
+            )
+            if (inRect(back, x, y)) {
+                if (keyboardOpen) keyboardOpen = false else openChat = -1
+                return true
+            }
+            val kb = keyboardAnim * density.dp(198f)
+            val inputTop = area.bottom - kb - density.dp(46f)
+            val inputBottom = area.bottom - kb - density.dp(6f)
+            if (inRect(area.left, inputTop, area.right, inputBottom, x, y)) {
+                val sendCx = area.right - density.dp(2f) - density.dp(19f)
+                if (abs(x - sendCx) <= density.dp(22f)) {
+                    sendMessage()
+                } else {
+                    keyboardOpen = true
+                }
+                return true
+            }
+            return false
+        }
+        if (y <= area.top + density.dp(38f)) {
+            messagesTab = if (x < area.centerX()) 0 else 1
+            return true
+        }
+        val rowHeight = density.dp(64f)
+        val listTop = area.top + density.dp(46f)
+        val filtered = ArrayList<Int>()
+        for (index in CHATS.indices) {
+            if (messagesTab == 0 || unread[index] > 0) filtered.add(index)
+        }
+        var top = listTop
+        for (index in filtered) {
+            if (top + rowHeight > area.bottom) break
+            if (inRect(area.left, top, area.right, top + rowHeight, x, y)) {
+                openChat = index
+                unread[index] = 0
+                keyboardOpen = false
+                return true
+            }
+            top += rowHeight
+        }
+        return false
+    }
+
+    private fun handleKeyboardTouch(x: Float, y: Float, area: RectF, density: Density) {
+        if (openChat !in CHATS.indices) return
+        val input = inputs[openChat]
+        val side = density.dp(6f)
+        val gap = density.dp(5f)
+        val rowHeight = density.dp(38f)
+        val top = area.bottom - keyboardAnim * density.dp(198f) + density.dp(8f)
+        val usable = area.width() - side * 2f
+
+        val rowIndex = ((y - top) / (rowHeight + gap)).toInt()
+        if (rowIndex in 0..2) {
+            val text = KB_ROWS[rowIndex]
+            val keyWidth = (usable - gap * (text.length - 1)) / text.length
+            val column = ((x - area.left - side) / (keyWidth + gap)).toInt()
+            if (column in text.indices) input.append(text[column])
+            return
+        }
+        if (y < top + (rowHeight + gap) * 3 || y > top + (rowHeight + gap) * 3 + rowHeight) return
+
+        val spaceWidth = usable * 0.55f
+        val backWidth = usable * 0.18f
+        val spaceLeft = area.left + side
+        val backLeft = spaceLeft + spaceWidth + gap
+        val sendLeft = backLeft + backWidth + gap
+        when {
+            x < spaceLeft + spaceWidth -> input.append(' ')
+            x < sendLeft -> if (input.isNotEmpty()) input.setLength(input.length - 1)
+            x <= area.right - side -> sendMessage()
+        }
+    }
+
+    private fun sendMessage() {
+        if (openChat !in CHATS.indices) return
+        val text = inputs[openChat].toString().trim()
+        if (text.isEmpty()) return
+        val now = Calendar.getInstance()
+        val time = String.format(
+            "%02d:%02d",
+            now.get(Calendar.HOUR_OF_DAY),
+            now.get(Calendar.MINUTE),
         )
-        val sendCx = box.right - density.dp(19f)
-        surface.circle(sendCx, box.centerY(), density.dp(15f), theme.accent)
-        surface.textCentered("→", sendCx, box.centerY(), density.sp(16f), theme.onAccent, bold = true)
+        conversations[openChat].add(Message(text, true, time))
+        inputs[openChat].setLength(0)
+        lastTexts[openChat] = text
+        lastTimes[openChat] = time
+        unread[openChat] = 0
     }
 
     private fun wrapText(surface: Surface, text: String, maxWidth: Float, size: Float): List<String> {
@@ -574,58 +938,13 @@ object AppContent {
         return lines
     }
 
-    private fun touchMessages(
-        x: Float,
-        y: Float,
-        area: RectF,
-        density: Density,
-        theme: Theme,
-    ): Boolean {
-        if (openChat in CHATS.indices) {
-            val back = RectF(
-                area.left, area.top,
-                area.left + density.dp(40f), area.top + density.dp(36f),
-            )
-            if (inRect(back, x, y)) {
-                openChat = -1
-                return true
-            }
-            val inputTop = area.bottom - density.dp(44f)
-            if (inRect(area.left, inputTop, area.right, area.bottom, x, y)) {
-                sentReply[openChat] = true
-                return true
-            }
-            return false
-        }
-        val rowHeight = density.dp(66f)
-        var top = area.top + density.dp(4f)
-        for (index in CHATS.indices) {
-            if (top + rowHeight > area.bottom) break
-            if (inRect(area.left, top, area.right, top + rowHeight, x, y)) {
-                openChat = index
-                unread[index] = 0
-                return true
-            }
-            top += rowHeight
-        }
-        return false
-    }
-
     // --- Галерея ---------------------------------------------------------
-
-    private fun galleryGrid(area: RectF, density: Density): RectF {
-        val gap = density.dp(6f)
-        val side = density.dp(2f)
-        val size = (area.width() - side * 2f - gap * 2f) / 3f
-        box.set(area.left + side, area.top + density.dp(34f), area.left + side + size, area.top + density.dp(34f) + size)
-        return box
-    }
 
     private fun galleryTile(index: Int, area: RectF, density: Density, out: RectF): RectF {
         val gap = density.dp(6f)
         val side = density.dp(2f)
         val size = (area.width() - side * 2f - gap * 2f) / 3f
-        val top = area.top + density.dp(34f)
+        val top = area.top + density.dp(58f)
         val column = index % 3
         val row = index / 3
         out.set(
@@ -642,27 +961,67 @@ object AppContent {
             drawPhotoPreview(surface, density, theme, area)
             return
         }
-        surface.text(
-            "Недавние", area.left + density.dp(4f), area.top + density.dp(18f),
-            density.sp(13f), theme.textPrimary, bold = true,
+        drawTabs(
+            surface, density, theme, area,
+            arrayOf("Фото", "Альбомы"), galleryTabAnim,
         )
-        surface.text(
-            "16 фото", area.right - density.dp(4f), area.top + density.dp(18f),
-            density.sp(11.5f), MUTED, align = Paint.Align.RIGHT,
-        )
-
-        for (index in 0 until 9) {
-            val tile = galleryTile(index, area, density, cell)
-            if (tile.bottom > area.bottom) return
-            surface.roundRect(tile, density.dp(12f), PHOTO_COLORS[index % PHOTO_COLORS.size])
-            surface.circle(tile.left + tile.width() * 0.28f, tile.top + tile.height() * 0.3f, tile.width() * 0.1f, 0x55FFFFFF)
-            line.reset()
-            line.moveTo(tile.left, tile.bottom)
-            line.lineTo(tile.left + tile.width() * 0.45f, tile.top + tile.height() * 0.55f)
-            line.lineTo(tile.right, tile.top + tile.height() * 0.85f)
-            line.lineTo(tile.right, tile.bottom)
-            line.close()
-            surface.drawPath(line, 0x22000000)
+        if (galleryTab == 0) {
+            surface.text(
+                "Недавние", area.left + density.dp(4f), area.top + density.dp(50f),
+                density.sp(12.5f), theme.textPrimary, bold = true,
+            )
+            surface.text(
+                "16 фото", area.right - density.dp(4f), area.top + density.dp(50f),
+                density.sp(11f), MUTED, align = Paint.Align.RIGHT,
+            )
+            for (index in 0 until 9) {
+                val tile = galleryTile(index, area, density, cell)
+                if (tile.bottom > area.bottom) return
+                surface.roundRect(tile, density.dp(12f), PHOTO_COLORS[index % PHOTO_COLORS.size])
+                surface.circle(
+                    tile.left + tile.width() * 0.28f,
+                    tile.top + tile.height() * 0.3f,
+                    tile.width() * 0.1f, 0x55FFFFFF,
+                )
+                line.reset()
+                line.moveTo(tile.left, tile.bottom)
+                line.lineTo(tile.left + tile.width() * 0.45f, tile.top + tile.height() * 0.55f)
+                line.lineTo(tile.right, tile.top + tile.height() * 0.85f)
+                line.lineTo(tile.right, tile.bottom)
+                line.close()
+                surface.drawPath(line, 0x22000000)
+            }
+        } else {
+            val gap = density.dp(10f)
+            val columnWidth = (area.width() - gap) / 2f
+            val top = area.top + density.dp(54f)
+            val cardHeight = min(density.dp(132f), (area.bottom - top - gap) / 2f)
+            for (index in 0 until 4) {
+                val column = index % 2
+                val row = index / 2
+                val left = area.left + column * (columnWidth + gap)
+                val cardTop = top + row * (cardHeight + gap)
+                if (cardTop + cardHeight > area.bottom) break
+                cell.set(left, cardTop, left + columnWidth, cardTop + cardHeight)
+                surface.roundRect(cell, density.dp(16f), ALBUM_COLORS[index])
+                surface.gradientRect(
+                    cell, cell.left, cell.top, cell.right, cell.bottom,
+                    intArrayOf(0x33FFFFFF, 0x00000000, 0x55000000),
+                    floatArrayOf(0f, 0.55f, 1f),
+                )
+                Glyphs.draw(
+                    surface, "album", cell.centerX(), cell.centerY() - density.dp(12f),
+                    density.dp(34f), 0xCCFFFFFF.toInt(),
+                )
+                surface.textCentered(
+                    ALBUM_NAMES[index], cell.centerX(), cell.bottom - density.dp(28f),
+                    density.sp(13f), theme.textPrimary, bold = true,
+                )
+                surface.textCentered(
+                    ALBUM_COUNTS[index], cell.centerX(), cell.bottom - density.dp(12f),
+                    density.sp(10f), 0x99FFFFFF.toInt(),
+                )
+            }
         }
     }
 
@@ -677,7 +1036,7 @@ object AppContent {
             surface.gradientRect(
                 frame,
                 frame.left, frame.top, frame.right, frame.bottom,
-                intArrayOf(0xFF0B1220.toInt() or (color and 0x00FFFFFF), color, 0xFF070A10.toInt() or (color and 0x00101010)),
+                intArrayOf(0xFF0B1220.toInt() or (color and 0x00FFFFFF), color, 0xFF070A10.toInt()),
             )
             surface.circle(
                 frame.left + frame.width() * 0.3f, frame.top + frame.height() * 0.26f,
@@ -701,7 +1060,6 @@ object AppContent {
             line.close()
             surface.drawPath(line, 0x88000000.toInt())
         }
-        // Кнопка «назад» и подпись.
         val backX = area.left + density.dp(22f)
         val backY = area.top + density.dp(18f)
         surface.circle(backX, backY, density.dp(16f), 0x66000000)
@@ -720,7 +1078,6 @@ object AppContent {
             area.bottom - density.dp(22f), density.sp(10.5f), 0xCCFFFFFF.toInt(),
             align = Paint.Align.RIGHT, shadow = 0x88000000.toInt(),
         )
-        cell.set(frame)
     }
 
     private fun touchGallery(x: Float, y: Float, area: RectF, density: Density): Boolean {
@@ -731,12 +1088,34 @@ object AppContent {
             }
             return false
         }
-        for (index in 0 until 9) {
-            val tile = galleryTile(index, area, density, box)
-            if (tile.bottom > area.bottom) break
-            if (inRect(tile, x, y)) {
-                openPhoto = index
-                return true
+        if (y <= area.top + density.dp(38f)) {
+            galleryTab = if (x < area.centerX()) 0 else 1
+            return true
+        }
+        if (galleryTab == 0) {
+            for (index in 0 until 9) {
+                val tile = galleryTile(index, area, density, box)
+                if (tile.bottom > area.bottom) break
+                if (inRect(tile, x, y)) {
+                    openPhoto = index
+                    return true
+                }
+            }
+        } else {
+            val gap = density.dp(10f)
+            val columnWidth = (area.width() - gap) / 2f
+            val top = area.top + density.dp(54f)
+            val cardHeight = min(density.dp(132f), (area.bottom - top - gap) / 2f)
+            for (index in 0 until 4) {
+                val column = index % 2
+                val row = index / 2
+                val left = area.left + column * (columnWidth + gap)
+                val cardTop = top + row * (cardHeight + gap)
+                if (cardTop + cardHeight > area.bottom) break
+                if (inRect(left, cardTop, left + columnWidth, cardTop + cardHeight, x, y)) {
+                    galleryTab = 0
+                    return true
+                }
             }
         }
         return false
@@ -745,58 +1124,96 @@ object AppContent {
     // --- Настройки -------------------------------------------------------
 
     private fun drawSettings(surface: Surface, density: Density, theme: Theme, area: RectF) {
-        val rowHeight = density.dp(60f)
-        var top = area.top + density.dp(2f)
+        val t = Ease.smooth(aboutAnim)
+        if (aboutAnim < 0.999f) {
+            val save = surface.raw.save()
+            surface.raw.translate(-area.width() * 0.18f * t, 0f)
+            surface.layerAlpha(area, (255f * (1f - t)).toInt()) {
+                drawSettingsMain(surface, density, theme, area)
+            }
+            surface.raw.restoreToCount(save)
+        }
+        if (t > 0.001f) {
+            val save = surface.raw.save()
+            surface.raw.translate(area.width() * 0.18f * (1f - t), 0f)
+            surface.layerAlpha(area, (255f * t).toInt()) {
+                drawAbout(surface, density, theme, area)
+            }
+            surface.raw.restoreToCount(save)
+        }
+    }
+
+    private fun settingRowTop(index: Int, area: RectF, density: Density): Float {
+        var top = area.top
+        for (i in 0..index) {
+            if (i in SETTING_SECTIONS) top += density.dp(22f)
+            if (i == index) return top
+            top += density.dp(56f) + density.dp(7f)
+        }
+        return top
+    }
+
+    private fun drawSettingsMain(surface: Surface, density: Density, theme: Theme, area: RectF) {
         for ((index, setting) in SETTINGS.withIndex()) {
+            val sectionIndex = SETTING_SECTIONS.indexOf(index)
+            if (sectionIndex >= 0) {
+                surface.text(
+                    SETTING_SECTION_TITLES[sectionIndex],
+                    area.left + density.dp(6f),
+                    settingRowTop(index, area, density) - density.dp(8f),
+                    density.sp(9.5f), MUTED, bold = true,
+                )
+            }
+            val top = settingRowTop(index, area, density)
+            val rowHeight = density.dp(56f)
             if (top + rowHeight > area.bottom) break
-            val on = settingOn[index]
-            val card = RectF(area.left, top, area.right, top + rowHeight)
-            surface.roundRect(card, density.dp(16f), CARD)
+            val row = RectF(area.left, top, area.right, top + rowHeight)
+            surface.roundRect(row, density.dp(15f), CARD)
 
             val iconSize = density.dp(30f)
-            val iconLeft = area.left + density.dp(12f)
-            val iconTop = top + (rowHeight - iconSize) / 2f
+            val iconLeft = area.left + density.dp(13f)
+            val iconCenterY = top + rowHeight / 2f
+            val fraction = switchAnim[index]
             surface.roundRect(
-                iconLeft, iconTop, iconLeft + iconSize, iconTop + iconSize,
-                density.dp(9f), ROW_ALT,
+                iconLeft, iconCenterY - iconSize / 2f,
+                iconLeft + iconSize, iconCenterY + iconSize / 2f,
+                density.dp(9f), CARD_SOFT,
             )
-            surface.circle(
-                iconLeft + iconSize / 2f, iconTop + iconSize / 2f,
-                density.dp(5f), if (on) theme.accent else MUTED,
+            Glyphs.draw(
+                surface, setting.glyph,
+                iconLeft + iconSize / 2f, iconCenterY,
+                density.dp(18f),
+                if (fraction > 0.55f) theme.accent else MUTED,
             )
 
             val textLeft = iconLeft + iconSize + density.dp(12f)
             surface.text(
-                setting.title, textLeft, top + density.dp(26f),
+                setting.title, textLeft, top + density.dp(24f),
                 density.sp(13.5f), theme.textPrimary, bold = true,
             )
-            val valueText = when {
-                index == 4 && !on -> "Выключено"
-                index <= 3 && !on -> "Выключено"
-                index == 5 && !on -> "Выключено"
-                else -> setting.value
+            val valueText = if (setting.switch && index <= 5 && fraction < 0.55f) {
+                "Выключено"
+            } else {
+                setting.value
             }
             surface.text(
-                valueText, textLeft, top + density.dp(44f),
+                valueText, textLeft, top + density.dp(42f),
                 density.sp(11f), MUTED,
             )
 
-            if (index < 6) {
-                drawSwitch(surface, density, theme, area.right - density.dp(14f), top + rowHeight / 2f, on)
+            if (setting.switch) {
+                drawSwitch(
+                    surface, density, theme,
+                    area.right - density.dp(14f), iconCenterY, fraction,
+                )
             } else {
                 val cx = area.right - density.dp(18f)
-                val cy = top + rowHeight / 2f
                 line.reset()
-                line.moveTo(cx - density.dp(3f), cy - density.dp(5f))
-                line.lineTo(cx + density.dp(2f), cy)
-                line.lineTo(cx - density.dp(3f), cy + density.dp(5f))
+                line.moveTo(cx - density.dp(3f), iconCenterY - density.dp(5f))
+                line.lineTo(cx + density.dp(2f), iconCenterY)
+                line.lineTo(cx - density.dp(3f), iconCenterY + density.dp(5f))
                 surface.strokePath(line, density.dp(1.6f), MUTED)
             }
-            top += rowHeight + density.dp(8f)
-        }
-
-        if (aboutOpen) {
-            drawAbout(surface, density, theme, area)
         }
     }
 
@@ -806,60 +1223,156 @@ object AppContent {
         theme: Theme,
         right: Float,
         centerY: Float,
-        on: Boolean,
+        fraction: Float,
     ) {
+        val f = fraction.coerceIn(0f, 1f)
         val trackWidth = density.dp(42f)
         val trackHeight = density.dp(24f)
         val trackLeft = right - trackWidth
         val trackTop = centerY - trackHeight / 2f
         cell.set(trackLeft, trackTop, trackLeft + trackWidth, trackTop + trackHeight)
-        surface.roundRect(cell, trackHeight / 2f, if (on) theme.accent else ROW_ALT)
+        surface.roundRect(cell, trackHeight / 2f, Colors.mix(ROW_ALT, theme.accent, f))
         val knob = trackHeight / 2f - density.dp(3f)
-        val knobCx = if (on) {
-            trackLeft + trackWidth - trackHeight / 2f
-        } else {
-            trackLeft + trackHeight / 2f
-        }
+        val knobCx = trackLeft + trackHeight / 2f + (trackWidth - trackHeight) * f
         surface.circle(knobCx, centerY, knob, 0xFFF2F5FA.toInt())
     }
 
     private fun drawAbout(surface: Surface, density: Density, theme: Theme, area: RectF) {
-        surface.fillRect(area.left, area.top, area.right, area.bottom, 0xCC05070B.toInt())
-        val cardWidth = min(area.width() - density.dp(28f), density.dp(280f))
-        val cardHeight = density.dp(190f)
-        val left = area.centerX() - cardWidth / 2f
-        val top = area.centerY() - cardHeight / 2f
-        box.set(left, top, left + cardWidth, top + cardHeight)
-        surface.roundRect(box, density.dp(22f), CARD)
-        surface.circle(left + cardWidth / 2f, top + density.dp(42f), density.dp(22f), theme.accent)
-        surface.textCentered("H", left + cardWidth / 2f, top + density.dp(42f), density.sp(20f), theme.onAccent, bold = true)
-        surface.textCentered("HyperionOS", area.centerX(), top + density.dp(86f), density.sp(18f), theme.textPrimary, bold = true)
-        surface.textCentered("Версия 1.0 · сборка 0.6.1", area.centerX(), top + density.dp(110f), density.sp(12f), MUTED)
-        surface.textCentered("Движок Hyperion Engine", area.centerX(), top + density.dp(132f), density.sp(11.5f), MUTED)
-        surface.textCentered("Нажмите, чтобы закрыть", area.centerX(), top + cardHeight - density.dp(20f), density.sp(11f), theme.accent)
+        // Своя строка «назад» и заголовок, как в настоящих настройках.
+        val backCx = area.left + density.dp(16f)
+        val backCy = area.top + density.dp(14f)
+        line.reset()
+        line.moveTo(backCx + density.dp(2.5f), backCy - density.dp(6f))
+        line.lineTo(backCx - density.dp(3.5f), backCy)
+        line.lineTo(backCx + density.dp(2.5f), backCy + density.dp(6f))
+        surface.strokePath(line, density.dp(2f), theme.textPrimary)
+        surface.text(
+            "О телефоне", area.left + density.dp(34f),
+            area.top + density.dp(20f), density.sp(16f), theme.textPrimary, bold = true,
+        )
+
+        val bannerTop = area.top + density.dp(40f)
+        val bannerHeight = min(
+            density.dp(176f),
+            area.width() * 0.56f,
+        )
+        val banner = RectF(
+            area.left + density.dp(2f), bannerTop,
+            area.right - density.dp(2f), bannerTop + bannerHeight,
+        )
+        surface.clipRound(banner, density.dp(14f)) {
+            surface.gradientRect(
+                banner,
+                banner.left, banner.top, banner.right, banner.bottom,
+                intArrayOf(0xFFF2A24A.toInt(), 0xFFE96F45.toInt(), 0xFFD34B87.toInt(), 0xFF4D3C8F.toInt()),
+                floatArrayOf(0f, 0.42f, 0.72f, 1f),
+            )
+            // Волны, как на обложке системы.
+            line.reset()
+            line.moveTo(banner.left, banner.top + bannerHeight * 0.18f)
+            line.cubicTo(
+                banner.left + banner.width() * 0.32f, banner.top + bannerHeight * 0.02f,
+                banner.left + banner.width() * 0.55f, banner.top + bannerHeight * 0.55f,
+                banner.right, banner.top + bannerHeight * 0.24f,
+            )
+            line.lineTo(banner.right, banner.top)
+            line.lineTo(banner.left, banner.top)
+            line.close()
+            surface.drawPath(line, 0x33FFFFFF)
+
+            line.reset()
+            line.moveTo(banner.left, banner.top + bannerHeight * 0.62f)
+            line.cubicTo(
+                banner.left + banner.width() * 0.3f, banner.top + bannerHeight * 0.35f,
+                banner.left + banner.width() * 0.62f, banner.top + bannerHeight * 0.9f,
+                banner.right, banner.top + bannerHeight * 0.55f,
+            )
+            line.lineTo(banner.right, banner.bottom)
+            line.lineTo(banner.left, banner.bottom)
+            line.close()
+            surface.drawPath(line, 0x22FFFFFF)
+
+            line.reset()
+            line.moveTo(banner.left, banner.bottom - bannerHeight * 0.08f)
+            line.cubicTo(
+                banner.left + banner.width() * 0.45f, banner.top + bannerHeight * 0.55f,
+                banner.left + banner.width() * 0.62f, banner.top + bannerHeight * 0.92f,
+                banner.right, banner.top + bannerHeight * 0.72f,
+            )
+            line.lineTo(banner.right, banner.bottom)
+            line.close()
+            surface.drawPath(line, 0x22000000)
+
+            val nameSize = density.sp(25f)
+            val nameY = banner.centerY() - density.dp(2f)
+            surface.textCentered("originOS 6", banner.centerX(), nameY, nameSize, 0xFFFFFFFF.toInt(), bold = true)
+            surface.circle(
+                banner.centerX() - density.dp(6f),
+                nameY + density.dp(20f),
+                density.dp(5f),
+                0xFFE23A54.toInt(),
+            )
+        }
+
+        var top = banner.bottom + density.dp(26f)
+        surface.textCentered(
+            "iQOO Z10 Turbo Pro", area.centerX(), top,
+            density.sp(23f), theme.textPrimary, bold = true,
+        )
+        top += density.dp(22f)
+        surface.fillRect(
+            area.left + density.dp(16f), top,
+            area.right - density.dp(16f), top + density.dp(1f), DIVIDER,
+        )
+
+        top += density.dp(8f)
+        val available = area.bottom - top - density.dp(4f)
+        val rowHeight = (available / ABOUT_ROWS.size).coerceIn(density.dp(28f), density.dp(42f))
+        for ((index, row) in ABOUT_ROWS.withIndex()) {
+            val rowTop = top + index * rowHeight
+            if (rowTop + rowHeight > area.bottom) break
+            val centerY = rowTop + rowHeight / 2f
+            val valueSize = density.sp(if (index == 0) 13f else 14f)
+            surface.text(
+                row.first,
+                area.left + density.dp(24f), centerY + density.sp(5f),
+                valueSize, theme.textPrimary, bold = true,
+            )
+            surface.text(
+                row.second,
+                area.right - density.dp(16f), centerY + density.sp(4f),
+                density.sp(10.5f), MUTED, align = Paint.Align.RIGHT,
+            )
+            if (index == 1 || index == 2 || index == 4 || index == 6) {
+                surface.roundRect(
+                    area.right - density.dp(6f), centerY - density.dp(7f),
+                    area.right - density.dp(4f), centerY + density.dp(7f),
+                    density.dp(1f), 0xFFE23A54.toInt(),
+                )
+            }
+        }
     }
 
     private fun touchSettings(x: Float, y: Float, area: RectF, density: Density): Boolean {
-        if (aboutOpen) {
-            if (inRect(area.left, area.top, area.right, area.bottom, x, y)) {
-                aboutOpen = false
+        if (settingsPage == 1) {
+            if (y <= area.top + density.dp(40f) && x <= area.left + density.dp(120f)) {
+                settingsPage = 0
                 return true
             }
             return false
         }
-        val rowHeight = density.dp(60f)
-        var top = area.top + density.dp(2f)
         for (index in SETTINGS.indices) {
+            val top = settingRowTop(index, area, density)
+            val rowHeight = density.dp(56f)
             if (top + rowHeight > area.bottom) break
             if (inRect(area.left, top, area.right, top + rowHeight, x, y)) {
-                if (index == 6) {
-                    aboutOpen = true
+                if (index == SETTINGS.size - 1) {
+                    settingsPage = 1
                 } else {
-                    settingOn[index] = !settingOn[index]
+                    settingsOn[index] = !settingsOn[index]
                 }
                 return true
             }
-            top += rowHeight + density.dp(8f)
         }
         return false
     }
@@ -925,7 +1438,7 @@ object AppContent {
             density.sp(12.5f), if (alarmOn) theme.textPrimary else MUTED,
             bold = alarmOn,
         )
-        drawSwitch(surface, density, theme, alarm.right - density.dp(14f), alarm.centerY(), alarmOn)
+        drawSwitch(surface, density, theme, alarm.right - density.dp(14f), alarm.centerY(), if (alarmOn) 1f else 0f)
     }
 
     private fun drawHand(
@@ -1000,8 +1513,6 @@ object AppContent {
             }
         }
     }
-
-    private val OPERATORS = setOf("÷", "×", "−", "+", "=")
 
     private fun touchCalculator(x: Float, y: Float, area: RectF, density: Density): Boolean {
         val side = density.dp(8f)
@@ -1137,7 +1648,7 @@ object AppContent {
             drawFolder(surface, density, theme, area)
             return
         }
-        box.set(area.left, area.top, area.right, area.top + density.dp(92f))
+        box.set(area.left, area.top, area.right, area.top + density.dp(88f))
         surface.roundRect(box, density.dp(20f), CARD)
         surface.text(
             "Внутренняя память", area.left + density.dp(16f), area.top + density.dp(26f),
@@ -1149,18 +1660,18 @@ object AppContent {
         )
         cell.set(
             area.left + density.dp(16f), area.top + density.dp(42f),
-            area.right - density.dp(16f), area.top + density.dp(50f),
+            area.right - density.dp(16f), area.top + density.dp(48f),
         )
-        surface.roundRect(cell, density.dp(4f), ROW)
+        surface.roundRect(cell, density.dp(3f), ROW)
         cell.right = cell.left + cell.width() * 0.61f
-        surface.roundRect(cell, density.dp(4f), theme.accent)
+        surface.roundRect(cell, density.dp(3f), theme.accent)
         surface.text(
-            "Свободно 50 ГБ", area.left + density.dp(16f), area.top + density.dp(72f),
+            "Свободно 50 ГБ", area.left + density.dp(16f), area.top + density.dp(68f),
             density.sp(11f), MUTED,
         )
 
         val rowHeight = density.dp(56f)
-        var top = area.top + density.dp(106f)
+        var top = area.top + density.dp(100f)
         for (file in FILES) {
             if (top + rowHeight > area.bottom) break
             val iconSize = density.dp(32f)
@@ -1168,6 +1679,11 @@ object AppContent {
             surface.roundRect(
                 area.left, iconTop, area.left + iconSize, iconTop + iconSize,
                 density.dp(9f), file.color,
+            )
+            Glyphs.draw(
+                surface, file.glyph,
+                area.left + iconSize / 2f, iconTop + iconSize / 2f,
+                density.dp(18f), 0xDDFFFFFF.toInt(),
             )
             surface.text(
                 file.name, area.left + iconSize + density.dp(12f), top + density.dp(24f),
@@ -1180,8 +1696,7 @@ object AppContent {
             top += rowHeight
             if (top + rowHeight <= area.bottom) {
                 surface.fillRect(
-                    area.left, top - density.dp(1f), area.right, top,
-                    0xFF232833.toInt(),
+                    area.left, top - density.dp(1f), area.right, top, DIVIDER,
                 )
             }
         }
@@ -1222,6 +1737,11 @@ object AppContent {
                 area.left + density.dp(8f), iconTop,
                 area.left + density.dp(8f) + iconSize, iconTop + iconSize,
                 density.dp(8f), folder.color,
+            )
+            Glyphs.draw(
+                surface, "text",
+                area.left + density.dp(8f) + iconSize / 2f, iconTop + iconSize / 2f,
+                density.dp(16f), 0xDDFFFFFF.toInt(),
             )
             surface.text(
                 entry.first, area.left + density.dp(8f) + iconSize + density.dp(12f),
@@ -1266,7 +1786,7 @@ object AppContent {
             return false
         }
         val rowHeight = density.dp(56f)
-        var top = area.top + density.dp(106f)
+        var top = area.top + density.dp(100f)
         for (index in FILES.indices) {
             if (top + rowHeight > area.bottom) break
             if (inRect(area.left, top, area.right, top + rowHeight, x, y)) {
@@ -1302,6 +1822,10 @@ object AppContent {
                 box.left + artSize * 0.62f, box.top + artSize * 0.62f,
                 artSize * 0.26f, 0x22FFFFFF,
             )
+            Glyphs.draw(
+                surface, "music", box.centerX(), box.centerY(),
+                artSize * 0.34f, 0x33FFFFFF,
+            )
         }
 
         val titleY = box.bottom + density.dp(30f)
@@ -1333,7 +1857,6 @@ object AppContent {
 
         val controlsY = min(barY + density.dp(78f), area.bottom - density.dp(25f))
         val cx = area.centerX()
-        // Предыдущий / следующий трек.
         for (direction in intArrayOf(-1, 1)) {
             val offset = density.dp(78f) * direction
             line.reset()
@@ -1344,7 +1867,6 @@ object AppContent {
         }
         surface.circle(cx, controlsY, density.dp(28f), theme.accent)
         if (playing) {
-            // Пауза: две вертикальные полоски.
             val barWidth = density.dp(4.5f)
             val barHeight = density.dp(18f)
             surface.roundRect(
@@ -1414,7 +1936,6 @@ object AppContent {
         val headerY = area.top + density.dp(18f)
         val leftCx = area.left + density.dp(14f)
         val rightCx = area.right - density.dp(14f)
-        // Стрелки переключения месяцев.
         line.reset()
         line.moveTo(leftCx + density.dp(3f), headerY - density.dp(6f))
         line.lineTo(leftCx - density.dp(4f), headerY)
@@ -1485,7 +2006,7 @@ object AppContent {
         val eventTop = area.bottom - density.dp(44f)
         if (eventTop > gridTop + rowHeight * 6) {
             surface.text(
-                "Событий нет" + if (selectedDay > 0) "" else " · выберите день",
+                if (selectedDay > 0) "Выбран день: $selectedDay" else "Событий нет · выберите день",
                 area.left + density.dp(4f), eventTop, density.sp(11f), MUTED,
             )
         }
@@ -1540,13 +2061,6 @@ object AppContent {
 
     // --- Компас ----------------------------------------------------------
 
-    private fun compassCenter(area: RectF, density: Density): Pair<Float, Float> {
-        val radius = min(area.width() * 0.42f, density.dp(130f))
-        val cx = area.centerX()
-        val cy = area.top + density.dp(70f) + radius
-        return cx to cy
-    }
-
     private fun drawCompass(surface: Surface, density: Density, theme: Theme, area: RectF) {
         surface.textCentered(
             "${directionName(heading)} ${heading.roundToInt()}°",
@@ -1581,7 +2095,6 @@ object AppContent {
             )
         }
 
-        // Деления по кругу.
         for (tick in 0 until 24) {
             val angle = Math.toRadians(tick * 15.0 - 90.0)
             val outer = radius - density.dp(4f)
@@ -1592,7 +2105,6 @@ object AppContent {
             surface.strokePath(line, density.dp(1f), 0x33FFFFFF)
         }
 
-        // Стрелка: красная половина на север, светлая на юг.
         val arrow = Math.toRadians(heading - 90.0)
         val tipLength = radius * 0.66f
         val sideLength = radius * 0.2f
@@ -1654,6 +2166,33 @@ object AppContent {
     }
 
     // --- Общее -----------------------------------------------------------
+
+    private fun drawTabs(
+        surface: Surface,
+        density: Density,
+        theme: Theme,
+        area: RectF,
+        labels: Array<String>,
+        anim: Float,
+    ) {
+        val top = area.top
+        val columnWidth = area.width() / labels.size
+        val textY = top + density.dp(18f)
+        for (index in labels.indices) {
+            val cx = area.left + columnWidth * index + columnWidth / 2f
+            val selected = abs(anim - index) < 0.5f
+            surface.textCentered(
+                labels[index], cx, textY, density.sp(13f),
+                if (selected) theme.textPrimary else MUTED, bold = selected,
+            )
+        }
+        val indicatorX = area.left + columnWidth * (anim + 0.5f)
+        surface.roundRect(
+            indicatorX - density.dp(14f), top + density.dp(33f),
+            indicatorX + density.dp(14f), top + density.dp(35.5f),
+            density.dp(1.25f), theme.accent,
+        )
+    }
 
     private fun clockTime(totalSeconds: Int): String {
         val safe = totalSeconds.coerceAtLeast(0)

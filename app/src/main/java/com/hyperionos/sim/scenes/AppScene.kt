@@ -13,10 +13,13 @@ import com.hyperionos.engine.Spring
 import com.hyperionos.engine.StatusBar
 import com.hyperionos.engine.Surface
 import com.hyperionos.sim.data.AssetStore
+import com.hyperionos.sim.data.Apps
 import com.hyperionos.sim.data.SimApp
 import com.hyperionos.sim.data.SystemStatus
 import com.hyperionos.sim.ui.AppContent
+import com.hyperionos.sim.ui.Glyphs
 import kotlin.math.abs
+import kotlin.math.min
 
 /**
  * Экран приложения.
@@ -49,9 +52,10 @@ class AppScene(
 
     private var grabbing = false
     private var grabStartY = 0f
-    private var grabStartBottom = 0f
-    private var barGrab = false
-    private var barGrabOffset = 0f
+    private var grabStartTop = 0f
+    private var lastMoveTime = 0L
+    private var lastProgress = 1f
+    private var progressVelocity = 0f
     private var touchingContent = false
     private var velocity: VelocityTracker? = null
 
@@ -61,6 +65,11 @@ class AppScene(
     private val windowRect = RectF()
     private val backButton = RectF()
     private val contentArea = RectF()
+    private val menuButton = RectF()
+    private val menuCard = RectF()
+
+    private var menuOpen = false
+    private var menuAnim = 0f
 
     init {
         val start = origin
@@ -91,6 +100,12 @@ class AppScene(
             density.dp(16f),
             density.dp(56f),
             density.dp(16f) + buttonSize,
+            density.dp(56f) + buttonSize,
+        )
+        menuButton.set(
+            w - density.dp(16f) - buttonSize,
+            density.dp(56f),
+            w - density.dp(16f),
             density.dp(56f) + buttonSize,
         )
 
@@ -129,6 +144,12 @@ class AppScene(
         val animated = progress.update(dt)
         if (animated) requestFrame()
         if (AppContent.update(dt)) requestFrame()
+        val menuTarget = if (menuOpen) 1f else 0f
+        if (abs(menuAnim - menuTarget) > 0.001f) {
+            menuAnim += (menuTarget - menuAnim) * min(1f, dt * 16f)
+            if (abs(menuAnim - menuTarget) < 0.001f) menuAnim = menuTarget
+            requestFrame()
+        }
         if (closing && progress.isSettled() && !popped) {
             popped = true
             host.pop(this)
@@ -208,6 +229,7 @@ class AppScene(
 
         drawHeader(surface)
         AppContent.draw(surface, density, theme, app.slug, contentArea)
+        drawMenu(surface, w, h)
     }
 
     private fun drawHeader(surface: Surface) {
@@ -234,7 +256,76 @@ class AppScene(
             theme.textPrimary,
             bold = true,
         )
+
+        // Три точки: выпадающее меню приложения.
+        val menuCx = menuButton.centerX()
+        for (index in -1..1) {
+            surface.circle(
+                menuCx + index * density.dp(5f),
+                menuButton.centerY(),
+                density.dp(1.8f),
+                if (menuOpen) theme.accent else 0xCCFFFFFF.toInt(),
+            )
+        }
     }
+
+    private fun menuItemRect(index: Int, out: RectF): RectF {
+        val top = density.dp(104f) + density.dp(6f) + index * density.dp(46f)
+        out.set(
+            width - density.dp(16f) - density.dp(206f),
+            top,
+            width - density.dp(16f),
+            top + density.dp(46f),
+        )
+        return out
+    }
+
+    private fun drawMenu(surface: Surface, w: Float, h: Float) {
+        if (menuAnim <= 0.002f) return
+        val fullHeight = density.dp(6f) * 2f + density.dp(46f) * 3f
+        menuCard.set(
+            w - density.dp(16f) - density.dp(206f),
+            density.dp(100f),
+            w - density.dp(16f),
+            density.dp(100f) + fullHeight * menuAnim,
+        )
+        surface.clipRound(menuCard, density.dp(16f)) {
+            surface.fillRect(menuCard, 0xF21A1E26.toInt())
+            surface.strokeRoundRect(menuCard, density.dp(16f), density.dp(1f), 0x33FFFFFF)
+            val items = arrayOf(
+                Triple("Обновить", "refresh", 0),
+                Triple("Настройки", "settings", 1),
+                Triple("Закрыть", "close", 2),
+            )
+            for ((index, item) in items.withIndex()) {
+                val rect = menuItemRect(index, RectF())
+                if (rect.top > menuCard.bottom) break
+                val alpha = ((menuAnim * 255f).toInt()).coerceIn(0, 255)
+                surface.circle(
+                    rect.left + density.dp(22f), rect.centerY(), density.dp(15f),
+                    (0x1FFFFFFF and 0x00FFFFFF) or (alpha shl 24),
+                )
+                Glyphs.draw(
+                    surface,
+                    item.second,
+                    rect.left + density.dp(22f),
+                    rect.centerY(),
+                    density.dp(17f),
+                    colorWithAlpha(theme.textPrimary, alpha),
+                )
+                surface.text(
+                    item.first,
+                    rect.left + density.dp(44f),
+                    rect.centerY() + density.sp(4.5f),
+                    density.sp(13f),
+                    colorWithAlpha(theme.textPrimary, alpha),
+                )
+            }
+        }
+    }
+
+    private fun colorWithAlpha(color: Int, alpha: Int): Int =
+        (color and 0x00FFFFFF) or (alpha.coerceIn(0, 255) shl 24)
 
     private fun drawGestureBar(surface: Surface, window: RectF, alpha: Float) {
         if (alpha <= 0.05f) return
@@ -288,10 +379,37 @@ class AppScene(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 computeWindow(Ease.smooth(windowProgress()))
+                if (menuAnim > 0.02f) {
+                    if (menuOpen && menuCard.contains(event.x, event.y)) {
+                        for (index in 0..2) {
+                            val rect = menuItemRect(index, RectF())
+                            if (rect.contains(event.x, event.y)) {
+                                menuOpen = false
+                                when (index) {
+                                    0 -> AppContent.reset(app.slug)
+                                    1 -> openSettings()
+                                    2 -> close()
+                                }
+                                requestFrame()
+                                return true
+                            }
+                        }
+                    }
+                    if (menuAnim > 0.2f) {
+                        menuOpen = false
+                        requestFrame()
+                        return true
+                    }
+                }
+                if (menuButton.contains(event.x, event.y)) {
+                    menuOpen = !menuOpen
+                    requestFrame()
+                    return true
+                }
                 if (backButton.contains(event.x, event.y)) {
                     buttonPressed = true
                 } else if (isOnBar(event.x, event.y)) {
-                    startGrab(event, onBar = true)
+                    startGrab(event)
                 } else {
                     val full = windowProgress() >= 0.995f
                     val handled = full && contentArea.contains(event.x, event.y) &&
@@ -307,7 +425,7 @@ class AppScene(
                     if (handled) {
                         touchingContent = true
                     } else {
-                        startGrab(event, onBar = false)
+                        startGrab(event)
                     }
                 }
                 requestFrame()
@@ -318,17 +436,23 @@ class AppScene(
                 if (touchingContent) return true
                 if (!grabbing) return true
                 velocity?.addMovement(event)
-                // Низ окна едет ровно туда, куда тянет палец: без «процентов»
-                // и без ускорения. Если тянут за полосу, окно держит ту же
-                // точку под пальцем, поэтому полоса не отстаёт.
-                val desiredBottom = if (barGrab) {
-                    event.y + barGrabOffset
-                } else {
-                    grabStartBottom + (event.y - grabStartY)
+                // Верхняя кромка окна идёт ровно за пальцем, пиксель в
+                // пиксель. Окно при этом сжимается к своей иконке, поэтому
+                // картинка не «прыгает по процентам», а тянется за рукой.
+                // При полном экране верх = 0, при закрытом — originRect.top.
+                val closedTop = originRect.top.coerceAtLeast(density.dp(60f))
+                val desiredTop = grabStartTop + (event.y - grabStartY)
+                val topRatio = (desiredTop / closedTop).coerceIn(0f, 1f)
+                progress.snap(inverseSmooth(1f - topRatio))
+
+                val now = event.eventTime
+                if (now > lastMoveTime) {
+                    val instant = (progress.value - lastProgress) /
+                        ((now - lastMoveTime) / 1000f).coerceAtLeast(0.008f)
+                    progressVelocity = progressVelocity * 0.55f + instant * 0.45f
+                    lastProgress = progress.value
+                    lastMoveTime = now
                 }
-                val travel = (height - originRect.bottom).coerceAtLeast(density.dp(90f))
-                val linear = ((desiredBottom - originRect.bottom) / travel).coerceIn(0f, 1f)
-                progress.snap(inverseSmooth(linear))
                 requestFrame()
                 return true
             }
@@ -362,16 +486,24 @@ class AppScene(
                     velocity = null
                     val cancel = event.actionMasked == MotionEvent.ACTION_CANCEL
                     val value = windowProgress()
-                    // Решение по тому, где окно и куда летит палец, а не по
-                    // тому, «открыто/закрыто»: отпустил ниже середины — окно
-                    // уезжает в иконку, выше — доезжает до полного экрана.
+                    // Отпустили — решает и положение, и скорость, с которой
+                    // летит палец. Пружина подхватывает эту скорость, поэтому
+                    // после пальца движение продолжается, а не начинается заново.
                     val closeIt = when {
                         cancel -> value < 0.5f
-                        vy > 800f -> true
-                        vy < -800f -> false
+                        vy > 750f -> true
+                        vy < -750f -> false
                         else -> value < 0.5f
                     }
-                    if (closeIt) close() else open()
+                    val target = if (closeIt) 0f else 1f
+                    val pushed = if (closeIt) {
+                        -abs(progressVelocity).coerceIn(0.25f, 7f)
+                    } else {
+                        abs(progressVelocity).coerceIn(0.25f, 7f)
+                    }
+                    closing = closeIt
+                    progress.fling(target, pushed, 330f, 34f)
+                    requestFrame()
                     return true
                 }
                 if (buttonPressed) {
@@ -379,7 +511,7 @@ class AppScene(
                     if (event.actionMasked == MotionEvent.ACTION_UP &&
                         backButton.contains(event.x, event.y)
                     ) {
-                        close()
+                        onBackPressedInApp()
                     }
                     requestFrame()
                     return true
@@ -389,14 +521,15 @@ class AppScene(
         return true
     }
 
-    private fun startGrab(event: MotionEvent, onBar: Boolean) {
+    private fun startGrab(event: MotionEvent) {
         grabbing = true
-        barGrab = onBar
         touchingContent = false
         computeWindow(Ease.smooth(windowProgress()))
         grabStartY = event.y
-        grabStartBottom = windowRect.bottom
-        barGrabOffset = windowRect.bottom - event.y
+        grabStartTop = windowRect.top
+        lastMoveTime = event.eventTime
+        lastProgress = progress.value
+        progressVelocity = 0f
         closing = false
         popped = false
         velocity?.recycle()
@@ -416,8 +549,36 @@ class AppScene(
     }
 
     override fun onBackPressed(): Boolean {
+        if (menuOpen) {
+            menuOpen = false
+            requestFrame()
+            return true
+        }
+        if (AppContent.onBack(app.slug)) {
+            requestFrame()
+            return true
+        }
         close()
         return true
+    }
+
+    private fun onBackPressedInApp() {
+        if (menuOpen) {
+            menuOpen = false
+            requestFrame()
+            return
+        }
+        if (AppContent.onBack(app.slug)) {
+            requestFrame()
+            return
+        }
+        close()
+    }
+
+    private fun openSettings() {
+        if (app.slug == "settings") return
+        val target = Apps.installed().firstOrNull { it.slug == "settings" } ?: return
+        host.push(AppScene(target))
     }
 
     /** Новое приложение открылось сверху — старое уезжает в свою иконку. */

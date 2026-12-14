@@ -37,6 +37,23 @@ class Spring(value: Float = 0f) {
         velocity = 0f
     }
 
+    /**
+     * Продолжить движение с заданной скоростью (единиц в секунду) —
+     * бросок после пальца: анимация не начинается с нуля, а подхватывает
+     * то, с какой скоростью и куда отпустили.
+     */
+    fun fling(
+        newTarget: Float,
+        initialVelocity: Float,
+        stiffness: Float = this.stiffness,
+        damping: Float = this.damping,
+    ) {
+        target = newTarget
+        velocity = initialVelocity
+        this.stiffness = stiffness
+        this.damping = damping
+    }
+
     fun isSettled(): Boolean =
         abs(target - value) < 0.0008f && abs(velocity) < 0.02f
 
