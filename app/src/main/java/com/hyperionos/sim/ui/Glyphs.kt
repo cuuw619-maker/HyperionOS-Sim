@@ -41,12 +41,8 @@ object Glyphs {
                 path.moveTo(9.2f, 15.5f)
                 path.quadTo(12f, 12.9f, 14.8f, 15.5f)
                 surface.strokePath(path, 1.8f, color)
-                surface.circle(
-                    cx,
-                    cy + (18.7f - 12f) * scale,
-                    1.5f * scale,
-                    color,
-                )
+                // Точка — в сеточных координатах: холст уже сдвинут и масштабирован.
+                surface.circle(12f, 18.7f, 1.5f, color)
             }
             "bluetooth" -> {
                 path.moveTo(12f, 2.4f)
@@ -100,7 +96,7 @@ object Glyphs {
             "info" -> {
                 path.addCircle(12f, 12f, 8.8f, Path.Direction.CW)
                 surface.strokePath(path, 1.7f, color)
-                surface.circle(cx, cy - 4.4f * scale, 1.15f * scale, color)
+                surface.circle(12f, 7.6f, 1.15f, color)
                 path.reset()
                 path.moveTo(12f, 10.8f)
                 path.lineTo(12f, 16.8f)
@@ -141,7 +137,7 @@ object Glyphs {
             "photo" -> {
                 path.addRoundRect(RectF(3f, 4.2f, 21f, 19.8f), 3f, 3f, Path.Direction.CW)
                 surface.strokePath(path, 1.7f, color)
-                surface.circle(cx - 3.6f * scale, cy - 3.2f * scale, 1.7f * scale, color)
+                surface.circle(8.4f, 8.8f, 1.7f, color)
                 path.reset()
                 path.moveTo(4.4f, 17.2f)
                 path.lineTo(9.4f, 12f)
@@ -161,9 +157,9 @@ object Glyphs {
                 path.moveTo(16.6f, 3.2f)
                 path.lineTo(16.6f, 6.6f)
                 surface.strokePath(path, 1.7f, color)
-                surface.circle(cx - 4.4f * scale, cy + 2.2f * scale, 1.1f * scale, color)
-                surface.circle(cx, cy + 2.2f * scale, 1.1f * scale, color)
-                surface.circle(cx + 4.4f * scale, cy + 2.2f * scale, 1.1f * scale, color)
+                surface.circle(7.6f, 14.2f, 1.1f, color)
+                surface.circle(12f, 14.2f, 1.1f, color)
+                surface.circle(16.4f, 14.2f, 1.1f, color)
             }
             "compass" -> {
                 path.addCircle(12f, 12f, 9f, Path.Direction.CW)
@@ -226,9 +222,9 @@ object Glyphs {
                 path.moveTo(3.5f, 17f)
                 path.lineTo(20.5f, 17f)
                 surface.strokePath(path, 1.6f, color)
-                surface.circle(cx + 1.6f * scale, cy - 5f * scale, 2.2f * scale, color)
-                surface.circle(cx - 4.4f * scale, cy, 2.2f * scale, color)
-                surface.circle(cx + 4.4f * scale, cy + 5f * scale, 2.2f * scale, color)
+                surface.circle(13.6f, 7f, 2.2f, color)
+                surface.circle(7.6f, 12f, 2.2f, color)
+                surface.circle(16.4f, 17f, 2.2f, color)
             }
             "refresh" -> {
                 arcRect.set(4.5f, 4.5f, 19.5f, 19.5f)
@@ -341,6 +337,44 @@ object Glyphs {
                 path.moveTo(10.4f, 18.4f)
                 path.lineTo(13.6f, 18.4f)
                 surface.strokePath(path, 1.4f, color)
+            }
+            "mic" -> {
+                path.addRoundRect(RectF(9.3f, 2.8f, 14.7f, 13.5f), 2.7f, 2.7f, Path.Direction.CW)
+                surface.strokePath(path, 1.7f, color)
+                path.reset()
+                path.moveTo(5.6f, 10.8f)
+                path.quadTo(5.6f, 17.5f, 12f, 17.5f)
+                path.quadTo(18.4f, 17.5f, 18.4f, 10.8f)
+                path.moveTo(12f, 17.5f)
+                path.lineTo(12f, 21f)
+                path.moveTo(8.8f, 21f)
+                path.lineTo(15.2f, 21f)
+                surface.strokePath(path, 1.6f, color)
+            }
+            "speaker" -> {
+                path.addRoundRect(RectF(3.2f, 8.2f, 9.5f, 15.8f), 1.2f, 1.2f, Path.Direction.CW)
+                surface.strokePath(path, 1.7f, color)
+                path.reset()
+                path.moveTo(13f, 9.8f)
+                path.quadTo(15.2f, 12f, 13f, 14.2f)
+                path.moveTo(15.6f, 7.4f)
+                path.quadTo(19.6f, 12f, 15.6f, 16.6f)
+                surface.strokePath(path, 1.6f, color)
+            }
+            "erase" -> {
+                path.moveTo(9f, 4.8f)
+                path.lineTo(20.4f, 4.8f)
+                path.lineTo(20.4f, 19.2f)
+                path.lineTo(9f, 19.2f)
+                path.lineTo(3.6f, 12f)
+                path.close()
+                surface.strokePath(path, 1.6f, color)
+                path.reset()
+                path.moveTo(10.8f, 9.2f)
+                path.lineTo(16.4f, 14.8f)
+                path.moveTo(16.4f, 9.2f)
+                path.lineTo(10.8f, 14.8f)
+                surface.strokePath(path, 1.5f, color)
             }
             "album" -> {
                 path.addRoundRect(RectF(3f, 4.2f, 21f, 19.8f), 3f, 3f, Path.Direction.CW)

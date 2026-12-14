@@ -293,7 +293,12 @@ class HomeScene : Scene() {
                         pagerStart = pager.value
                     }
                     if (draggingPage) {
-                        pager.snap(rubber(pagerStart - dx / width, (pages.size - 1).toFloat()))
+                        // Страницы отстают от пальца пружиной; при отпускании
+                        // движение продолжается с её скоростью.
+                        pager.to(
+                            rubber(pagerStart - dx / width, (pages.size - 1).toFloat()),
+                            520f, 48f,
+                        )
                     }
                 }
                 requestFrame()

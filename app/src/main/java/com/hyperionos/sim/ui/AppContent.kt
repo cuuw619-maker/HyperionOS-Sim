@@ -507,11 +507,16 @@ object AppContent {
             cx, area.top + density.dp(18f), density.sp(12f), MUTED,
         )
         val number = phoneDigits.toString()
-        val shown = if (number.isEmpty()) "0" else number
+        val shown = if (number.isEmpty()) "0" else formatDial(number)
+        val numberSize = fitTextSize(
+            surface, shown, area.width() - density.dp(76f),
+            density.sp(if (number.length > 10) 26f else 38f), density.sp(19f),
+            bold = true,
+        )
         surface.textCentered(
             shown,
             cx, area.top + density.dp(66f),
-            density.sp(if (number.length > 10) 26f else 38f),
+            numberSize,
             if (number.isEmpty()) MUTED else theme.textPrimary,
             bold = true,
         )
@@ -522,7 +527,7 @@ object AppContent {
             )
         } else if (number.isNotEmpty()) {
             val back = backspaceRect(area, density)
-            Glyphs.draw(surface, "close", back.centerX(), back.centerY(), density.dp(18f), MUTED)
+            Glyphs.draw(surface, "erase", back.centerX(), back.centerY(), density.dp(19f), MUTED)
         }
 
         val side = density.dp(18f)
@@ -559,7 +564,7 @@ object AppContent {
     /** Полноэкранный вызов: номер, состояние, таймер и кнопки. */
     private fun drawCallScreen(surface: Surface, density: Density, theme: Theme, area: RectF) {
         val e = Ease.outCubic(callAnim.coerceIn(0f, 1f))
-        val alpha = (callAnim * 255f).toInt().coerceIn(0, 255)
+        val alpha = (e * 255f).toInt().coerceIn(0, 255)
         val screen = RectF(
             area.left + density.dp(2f),
             area.top + density.dp(4f),
@@ -586,7 +591,24 @@ object AppContent {
                     0x334A7BD5, 0x00000000,
                 )
 
-                val avatarCy = screen.top + density.dp(84f)
+                // Контент в верхней трети, кнопки — внизу: середина не пустая.
+                val avatarCy = screen.top + screen.height() * 0.30f
+                val connecting = callSeconds < 2.4f
+                if (connecting) {
+                    for (ring in 0..1) {
+                        val phase = ((callSeconds * 0.7f + ring * 0.5f) % 1f)
+                        val radius = density.dp(38f) + phase * density.dp(34f)
+                        val ringAlpha = ((1f - phase) * 0.5f).coerceIn(0f, 0.5f)
+                        surface.strokeRoundRect(
+                            RectF(
+                                screen.centerX() - radius, avatarCy - radius,
+                                screen.centerX() + radius, avatarCy + radius,
+                            ),
+                            radius, density.dp(1.5f),
+                            Colors.withAlpha(theme.accent, ringAlpha),
+                        )
+                    }
+                }
                 surface.circle(screen.centerX(), avatarCy, density.dp(35f), 0xFF243044.toInt())
                 Glyphs.draw(
                     surface, "phone",
@@ -594,40 +616,47 @@ object AppContent {
                 )
 
                 val number = phoneDigits.toString()
+                val shown = if (number.isEmpty()) "Неизвестный" else formatDial(number)
+                val numberSize = fitTextSize(
+                    surface, shown, screen.width() - density.dp(48f),
+                    density.sp(25f), density.sp(17f), bold = true,
+                )
                 surface.textCentered(
-                    if (number.isEmpty()) "Неизвестный" else number,
+                    shown,
                     screen.centerX(), avatarCy + density.dp(66f),
-                    density.sp(if (number.length > 9) 20f else 25f),
+                    numberSize,
                     0xFFF2F5FA.toInt(), bold = true,
                 )
-                val status = when {
-                    callSeconds < 2.4f -> "Вызов…"
-                    else -> "Соединение · ${clockTime(callSeconds.toInt() - 2)}"
+                val dots = ".".repeat(1 + ((callSeconds * 2f).toInt() % 3))
+                val status = if (connecting) {
+                    "Вызов$dots"
+                } else {
+                    "Соединение · ${clockTime(callSeconds.toInt() - 2)}"
                 }
                 surface.textCentered(
                     status,
                     screen.centerX(), avatarCy + density.dp(92f),
                     density.sp(12f),
-                    if (callSeconds < 2.4f) 0xFF9FB0C8.toInt() else 0xFF8DF0B0.toInt(),
+                    if (connecting) 0xFF9FB0C8.toInt() else 0xFF8DF0B0.toInt(),
                 )
 
                 // Ряд кнопок: микрофон, динамик и завершение.
                 val buttonY = screen.bottom - density.dp(104f)
                 val step = density.dp(84f)
                 val actions = arrayOf(
-                    Triple("Микрофон", "volume", callMuted),
-                    Triple("Динамик", "music", callSpeaker),
+                    Triple("Микрофон", "mic", callMuted),
+                    Triple("Динамик", "speaker", callSpeaker),
                 )
                 for ((index, action) in actions.withIndex()) {
                     val bx = screen.centerX() + (index * 2 - 1) * step
-                    surface.circle(bx, buttonY, density.dp(28f), 0x22FFFFFF)
-                    if (action.third) {
-                        surface.circle(bx, buttonY, density.dp(28f), 0x33FFFFFF)
-                    }
+                    surface.circle(
+                        bx, buttonY, density.dp(28f),
+                        if (action.third) theme.accent else 0x22FFFFFF,
+                    )
                     Glyphs.draw(
                         surface, action.second,
                         bx, buttonY, density.dp(22f),
-                        if (action.third) 0xFFFFFFFF.toInt() else 0xFFCBD5E1.toInt(),
+                        if (action.third) theme.onAccent else 0xFFCBD5E1.toInt(),
                     )
                     surface.textCentered(
                         action.first, bx, buttonY + density.dp(42f),
@@ -637,10 +666,16 @@ object AppContent {
 
                 val endY = screen.bottom - density.dp(32f)
                 surface.circle(screen.centerX(), endY, density.dp(28f), 0xFFEF4444.toInt())
+                // Трубка перевёрнута, как на системных экранах завершения звонка.
+                val endSave = surface.raw.save()
+                surface.raw.translate(screen.centerX(), endY)
+                surface.raw.rotate(135f)
+                surface.raw.translate(-screen.centerX(), -endY)
                 Glyphs.draw(
-                    surface, "close",
+                    surface, "phone",
                     screen.centerX(), endY, density.dp(22f), 0xFFFFFFFF.toInt(),
                 )
+                surface.raw.restoreToCount(endSave)
             }
             surface.raw.restoreToCount(save)
         }
@@ -867,7 +902,8 @@ object AppContent {
         for (index in messages.indices.reversed()) {
             val message = messages[index]
             val lines = wrapText(surface, message.text, maxTextWidth, size)
-            val height = lines.size * lineHeight + padV * 2f
+            // Запас снизу под время сообщения, чтобы оно не лезло на текст.
+            val height = lines.size * lineHeight + padV * 2f + density.dp(6f)
             if (total + height + gap > bottomLimit - topLimit && drawn.isNotEmpty()) break
             drawn.add(0, message)
             heights.add(0, height)
@@ -897,8 +933,8 @@ object AppContent {
             }
             surface.text(
                 message.time,
-                if (message.mine) box.right - density.dp(6f) else box.right - density.dp(6f),
-                y + bubbleHeight - density.dp(1f),
+                box.right - density.dp(6f),
+                y + bubbleHeight - density.dp(5f),
                 density.sp(8f),
                 if (message.mine) Colors.withAlpha(theme.onAccent, 0.55f) else 0x66FFFFFF,
                 align = Paint.Align.RIGHT,
@@ -1333,7 +1369,7 @@ object AppContent {
                 setting.title, textLeft, top + density.dp(24f),
                 density.sp(13.5f), theme.textPrimary, bold = true,
             )
-            val valueText = if (setting.switch && index <= 5 && fraction < 0.55f) {
+            val valueText = if (setting.switch && fraction < 0.55f) {
                 "Выключено"
             } else {
                 setting.value
@@ -1485,11 +1521,11 @@ object AppContent {
                 area.right - density.dp(16f), centerY + density.sp(4f),
                 density.sp(10.5f), MUTED, align = Paint.Align.RIGHT,
             )
-            if (index == 1 || index == 2 || index == 4 || index == 6) {
-                surface.roundRect(
-                    area.right - density.dp(6f), centerY - density.dp(7f),
-                    area.right - density.dp(4f), centerY + density.dp(7f),
-                    density.dp(1f), 0xFFE23A54.toInt(),
+            if (index < ABOUT_ROWS.size - 1) {
+                surface.fillRect(
+                    area.left + density.dp(16f), rowTop + rowHeight - density.dp(1f),
+                    area.right - density.dp(16f), rowTop + rowHeight,
+                    0x1AFFFFFF,
                 )
             }
         }
@@ -1626,18 +1662,17 @@ object AppContent {
             else -> calcExpr
         }
         surface.text(
-            expression,
+            surface.ellipsize(expression, area.width() - density.dp(20f), density.sp(13f)),
             area.right - density.dp(10f), area.top + density.dp(26f),
             density.sp(13f), MUTED, align = Paint.Align.RIGHT,
         )
 
         // Результат крупно и всегда целиком: размер подбирается по ширине.
         val shown = groupDigits(calcValue)
-        var resultSize = density.sp(50f)
-        val maxWidth = area.width() - density.dp(20f)
-        while (resultSize > density.sp(20f) && surface.textWidth(shown, resultSize, bold = true) > maxWidth) {
-            resultSize -= density.sp(2f)
-        }
+        val resultSize = fitTextSize(
+            surface, shown, area.width() - density.dp(20f),
+            density.sp(50f), density.sp(20f), bold = true,
+        )
         surface.text(
             shown,
             area.right - density.dp(10f), area.top + density.dp(82f),
@@ -1818,12 +1853,16 @@ object AppContent {
 
     private fun formatNumber(value: Double): String {
         if (!value.isFinite()) return "Ошибка"
-        val rounded = round(value * 1_000_000.0) / 1_000_000.0
-        return if (rounded == floor(rounded) && abs(rounded) < 1e15) {
-            rounded.toLong().toString()
-        } else {
-            rounded.toString()
+        val rounded = round(value * 1e8) / 1e8
+        if (rounded == 0.0) return "0"
+        if (rounded == floor(rounded) && abs(rounded) < 1e15) {
+            return rounded.toLong().toString()
         }
+        // Без экспоненты и без хвостов вида 0.30000000000000004.
+        val text = String.format(java.util.Locale.US, "%.8f", rounded)
+            .trimEnd('0')
+            .trimEnd('.')
+        return if (text == "-0" || text.isEmpty()) "0" else text
     }
 
     private fun groupDigits(value: String): String {
@@ -2392,6 +2431,28 @@ object AppContent {
             indicatorX + density.dp(14f), top + density.dp(35.5f),
             density.dp(1.25f), theme.accent,
         )
+    }
+
+    /** Размер текста, при котором строка целиком влезает в [maxWidth]. */
+    private fun fitTextSize(
+        surface: Surface,
+        value: String,
+        maxWidth: Float,
+        startPx: Float,
+        minPx: Float,
+        bold: Boolean = false,
+    ): Float {
+        var size = startPx
+        val step = (startPx * 0.05f).coerceAtLeast(1f)
+        while (size > minPx && surface.textWidth(value, size, bold) > maxWidth) {
+            size -= step
+        }
+        return size.coerceAtLeast(minPx)
+    }
+
+    private fun formatDial(value: String): String {
+        if (value.any { it == '*' || it == '#' }) return value
+        return groupDigits(value)
     }
 
     private fun clockTime(totalSeconds: Int): String {

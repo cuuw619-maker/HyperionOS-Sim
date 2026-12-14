@@ -15,7 +15,9 @@ class Spring(value: Float = 0f) {
     var target: Float = value
         private set
 
-    private var velocity: Float = 0f
+    /** Текущая скорость (единиц в секунду) — нужна при передаче броска от пальца. */
+    var velocity: Float = 0f
+        private set
 
     var stiffness: Float = 380f
     var damping: Float = 36f

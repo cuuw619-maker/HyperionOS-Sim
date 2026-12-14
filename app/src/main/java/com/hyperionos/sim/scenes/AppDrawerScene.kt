@@ -53,6 +53,7 @@ class AppDrawerScene(startProgress: Float) : Scene() {
     private var wallpaper: Bitmap? = null
     private var downX = 0f
     private var downY = 0f
+    private var panelStart = 1f
     private var velocity: VelocityTracker? = null
 
     override fun onAttach() {
@@ -217,7 +218,14 @@ class AppDrawerScene(startProgress: Float) : Scene() {
             if (edgeBack.wasReleased) {
                 val commit = edgeBack.progress > 0.32f
                 edgeBack.reset()
-                if (commit) dismiss() else requestFrame()
+                velocity?.recycle()
+                velocity = null
+                pressed = null
+                dragging = false
+                if (commit) dismiss() else panel.to(1f, 380f, 36f)
+            } else if (edgeBack.isActive) {
+                pressed = null
+                dragging = false
             }
             requestFrame()
             return true
@@ -225,9 +233,11 @@ class AppDrawerScene(startProgress: Float) : Scene() {
 
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (panel.value < 0.98f) return true
+                // Открытие шторки можно перехватить пальцем.
+                panel.stop()
                 downX = event.x
                 downY = event.y
+                panelStart = panel.value
                 dragging = false
                 pressed = hitTest(event.x, event.y)
                 velocity?.recycle()
@@ -244,7 +254,12 @@ class AppDrawerScene(startProgress: Float) : Scene() {
                     pressed = null
                 }
                 if (dragging) {
-                    panel.snap((1f - dy / (height * 0.55f)).coerceIn(0f, 1f))
+                    // Панель отстаёт от пальца пружиной и при отпускании
+                    // уезжает с её скоростью, а не телепортируется в цель.
+                    panel.to(
+                        (panelStart - dy / (height * 0.55f)).coerceIn(0f, 1f),
+                        520f, 46f,
+                    )
                 }
                 requestFrame()
                 return true
