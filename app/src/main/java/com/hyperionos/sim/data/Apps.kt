@@ -1,4 +1,4 @@
-package com.narezany.hyperion.sim.data
+package com.hyperionos.sim.data
 
 /**
  * Приложение на симулированном рабочем столе.

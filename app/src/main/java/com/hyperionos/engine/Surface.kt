@@ -1,4 +1,4 @@
-package com.narezany.hyperion.engine
+package com.hyperionos.engine
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -153,6 +153,28 @@ class Surface(val density: Density) {
         clipPath.reset()
         clipPath.addRoundRect(rect, radius, radius, Path.Direction.CW)
         canvas.clipPath(clipPath)
+        block()
+        canvas.restoreToCount(save)
+    }
+
+    /**
+     * Рисует всё из [block] в отдельный слой с общей прозрачностью.
+     * Нужно переходам: интерфейс проявляется поверх растущей иконки
+     * целиком, а не отдельными элементами.
+     */
+    fun layerAlpha(rect: RectF, alpha: Int, block: () -> Unit) {
+        if (alpha >= 255) {
+            block()
+            return
+        }
+        if (alpha <= 0) return
+        val save = canvas.saveLayerAlpha(
+            rect.left,
+            rect.top,
+            rect.right,
+            rect.bottom,
+            alpha,
+        )
         block()
         canvas.restoreToCount(save)
     }

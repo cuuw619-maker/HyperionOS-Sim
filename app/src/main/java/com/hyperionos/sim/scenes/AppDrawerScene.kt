@@ -1,19 +1,19 @@
-package com.narezany.hyperion.sim.scenes
+package com.hyperionos.sim.scenes
 
 import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.VelocityTracker
-import com.narezany.hyperion.engine.Colors
-import com.narezany.hyperion.engine.EdgeBackGesture
-import com.narezany.hyperion.engine.IconPainter
-import com.narezany.hyperion.engine.Scene
-import com.narezany.hyperion.engine.Spring
-import com.narezany.hyperion.engine.StatusBar
-import com.narezany.hyperion.engine.Surface
-import com.narezany.hyperion.sim.data.Apps
-import com.narezany.hyperion.sim.data.AssetStore
-import com.narezany.hyperion.sim.data.SimApp
-import com.narezany.hyperion.sim.data.SystemStatus
+import com.hyperionos.engine.Colors
+import com.hyperionos.engine.EdgeBackGesture
+import com.hyperionos.engine.IconPainter
+import com.hyperionos.engine.Scene
+import com.hyperionos.engine.Spring
+import com.hyperionos.engine.StatusBar
+import com.hyperionos.engine.Surface
+import com.hyperionos.sim.data.Apps
+import com.hyperionos.sim.data.AssetStore
+import com.hyperionos.sim.data.SimApp
+import com.hyperionos.sim.data.SystemStatus
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
@@ -151,9 +151,6 @@ class AppDrawerScene(startProgress: Float) : Scene() {
         for (target in targets) {
             iconRect.set(target.icon)
             iconRect.offset(0f, top)
-            if (target === pressed) {
-                iconRect.inset(iconRect.width() * 0.05f, iconRect.height() * 0.05f)
-            }
             IconPainter.paint(
                 surface,
                 iconRect,
@@ -272,9 +269,17 @@ class AppDrawerScene(startProgress: Float) : Scene() {
         return true
     }
 
+    /** Пока шторка уезжает, касания достаются столу: можно открыть другое приложение. */
+    override fun wantsTouch(x: Float, y: Float): Boolean = !dismissing
+
     override fun onBackPressed(): Boolean {
         dismiss()
         return true
+    }
+
+    /** Сверху открылось приложение — шторка уезжает вниз, а не висит под ним. */
+    override fun onCovered() {
+        dismiss()
     }
 
     private fun dismiss() {

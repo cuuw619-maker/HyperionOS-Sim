@@ -1,12 +1,12 @@
-package com.narezany.hyperion.sim.ui
+package com.hyperionos.sim.ui
 
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
-import com.narezany.hyperion.engine.Density
-import com.narezany.hyperion.engine.Surface
-import com.narezany.hyperion.engine.Theme
-import com.narezany.hyperion.sim.data.SystemStatus
+import com.hyperionos.engine.Density
+import com.hyperionos.engine.Surface
+import com.hyperionos.engine.Theme
+import com.hyperionos.sim.data.SystemStatus
 import java.util.Calendar
 import kotlin.math.cos
 import kotlin.math.min

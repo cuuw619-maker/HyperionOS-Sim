@@ -1,21 +1,22 @@
-package com.narezany.hyperion.sim.scenes
+package com.hyperionos.sim.scenes
 
 import android.graphics.Bitmap
 import android.graphics.RectF
 import android.view.MotionEvent
 import android.view.VelocityTracker
-import com.narezany.hyperion.engine.Colors
-import com.narezany.hyperion.engine.IconPainter
-import com.narezany.hyperion.engine.Scene
-import com.narezany.hyperion.engine.Spring
-import com.narezany.hyperion.engine.StatusBar
-import com.narezany.hyperion.engine.Surface
-import com.narezany.hyperion.sim.data.Apps
-import com.narezany.hyperion.sim.data.AssetStore
-import com.narezany.hyperion.sim.data.SimApp
-import com.narezany.hyperion.sim.data.SystemStatus
-import com.narezany.hyperion.sim.ui.Backdrop
+import com.hyperionos.engine.Colors
+import com.hyperionos.engine.IconPainter
+import com.hyperionos.engine.Scene
+import com.hyperionos.engine.Spring
+import com.hyperionos.engine.StatusBar
+import com.hyperionos.engine.Surface
+import com.hyperionos.sim.data.Apps
+import com.hyperionos.sim.data.AssetStore
+import com.hyperionos.sim.data.SimApp
+import com.hyperionos.sim.data.SystemStatus
+import com.hyperionos.sim.ui.Backdrop
 import kotlin.math.abs
+import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
@@ -47,7 +48,7 @@ class HomeScene : Scene() {
     private val dockRect = RectF()
 
     private val labelCache = HashMap<String, String>()
-    private val pressedIcon = RectF()
+    private val dockCover = RectF()
 
     private var downX = 0f
     private var downY = 0f
@@ -57,7 +58,6 @@ class HomeScene : Scene() {
     private var drawerDrag = 0f
     private var moved = false
     private var pendingTap: Target? = null
-    private var pressed: Target? = null
     private var velocity: VelocityTracker? = null
 
     override fun onAttach() {
@@ -108,16 +108,9 @@ class HomeScene : Scene() {
     }
 
     private fun drawTarget(surface: Surface, target: Target, labelSize: Float) {
-        val icon = if (target === pressed) {
-            pressedIcon.set(target.icon)
-            pressedIcon.inset(target.icon.width() * 0.05f, target.icon.height() * 0.05f)
-            pressedIcon
-        } else {
-            target.icon
-        }
         IconPainter.paint(
             surface,
-            icon,
+            target.icon,
             target.app.slug,
             target.app.label,
             AssetStore.icon(target.app.slug),
@@ -132,8 +125,8 @@ class HomeScene : Scene() {
         }
         surface.textCentered(
             label,
-            icon.centerX(),
-            icon.bottom + density.dp(13f),
+            target.icon.centerX(),
+            target.icon.bottom + density.dp(13f),
             size,
             0xFFFFFFFF.toInt(),
             shadow = 0xAA000000.toInt(),
@@ -159,8 +152,34 @@ class HomeScene : Scene() {
 
     private fun drawDock(surface: Surface) {
         if (dockTargets.isEmpty()) return
-        surface.roundRect(dockRect, density.dp(30f), 0x2BFFFFFF)
-        surface.strokeRoundRect(dockRect, density.dp(30f), density.dp(1f), 0x24FFFFFF)
+        val radius = density.dp(30f)
+
+        // Подложка на случай, если обоев нет.
+        surface.roundRect(dockRect, radius, 0x26FFFFFF)
+
+        // Блюр: те же обои, сильно уменьшенные и растянутые обратно, поэтому
+        // в доке видно размытое продолжение того, что за ним.
+        val blur = Backdrop.blurredWallpaper(wallpaper)
+        if (blur != null) {
+            val w = width.toFloat()
+            val h = height.toFloat()
+            val scale = max(w / blur.width, h / blur.height)
+            val drawWidth = blur.width * scale
+            val drawHeight = blur.height * scale
+            dockCover.set(
+                (w - drawWidth) / 2f,
+                (h - drawHeight) / 2f,
+                (w + drawWidth) / 2f,
+                (h + drawHeight) / 2f,
+            )
+            surface.clipRound(dockRect, radius) {
+                surface.bitmapInRect(blur, dockCover)
+                surface.fillRect(dockRect, 0x4D0A0E14.toInt())
+                surface.fillRect(dockRect, 0x14FFFFFF)
+            }
+        }
+
+        surface.strokeRoundRect(dockRect, radius, density.dp(1f), 0x2EFFFFFF)
         for (target in dockTargets) drawTarget(surface, target, 10f)
     }
 
@@ -264,7 +283,6 @@ class HomeScene : Scene() {
                 drawerMode = event.y > height - density.dp(46f)
                 drawerDrag = 0f
                 pendingTap = if (drawerMode) null else findTap(event.x, event.y)
-                pressed = pendingTap
                 velocity?.recycle()
                 velocity = VelocityTracker.obtain().also { it.addMovement(event) }
                 requestFrame()
@@ -277,7 +295,6 @@ class HomeScene : Scene() {
                 val dy = event.y - downY
                 if (abs(dx) > density.dp(6f) || abs(dy) > density.dp(6f)) {
                     moved = true
-                    pressed = null
                     pendingTap = null
                 }
                 if (drawerMode) {
@@ -328,7 +345,6 @@ class HomeScene : Scene() {
                 }
 
                 pendingTap = null
-                pressed = null
                 requestFrame()
                 return true
             }

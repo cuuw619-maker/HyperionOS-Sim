@@ -1,4 +1,4 @@
-package com.narezany.hyperion.engine
+package com.hyperionos.engine
 
 import android.content.Context
 import android.view.MotionEvent
@@ -35,6 +35,19 @@ abstract class Scene {
     open fun onDetach() = Unit
 
     open fun onSizeChanged(width: Int, height: Int) = Unit
+
+    /**
+     * Берёт ли сцена касание в этой точке. Нужна, чтобы во время анимации
+     * закрытия приложения тапы по иконкам рабочего стола проходили мимо
+     * уменьшающегося окна — и следующее приложение открывалось параллельно.
+     */
+    open fun wantsTouch(x: Float, y: Float): Boolean = true
+
+    /**
+     * Сверху положили новую сцену. Приложение на это закрывается, чтобы
+     * два экрана не открывались друг под другом.
+     */
+    open fun onCovered() = Unit
 
     abstract fun draw(surface: Surface)
 

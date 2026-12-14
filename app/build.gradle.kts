@@ -4,15 +4,15 @@ plugins {
 }
 
 android {
-    namespace = "com.narezany.hyperion.sim"
+    namespace = "com.hyperionos.sim"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.narezany.hyperion.sim"
+        applicationId = "com.hyperionos.sim"
         minSdk = 26
         targetSdk = 35
-        versionCode = 6
-        versionName = "0.5.0"
+        versionCode = 7
+        versionName = "0.6.0"
     }
 
     buildTypes {

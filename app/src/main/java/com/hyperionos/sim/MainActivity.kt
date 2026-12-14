@@ -1,4 +1,4 @@
-package com.narezany.hyperion.sim
+package com.hyperionos.sim
 
 import android.app.Activity
 import android.os.Build
@@ -10,18 +10,18 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
 import android.widget.FrameLayout
-import com.narezany.hyperion.engine.DeviceFrame
-import com.narezany.hyperion.engine.SceneHost
-import com.narezany.hyperion.engine.Theme
-import com.narezany.hyperion.sim.data.AssetStore
-import com.narezany.hyperion.sim.scenes.HomeScene
+import com.hyperionos.engine.DeviceFrame
+import com.hyperionos.engine.SceneHost
+import com.hyperionos.engine.Theme
+import com.hyperionos.sim.data.AssetStore
+import com.hyperionos.sim.scenes.HomeScene
 
 /**
  * Точка входа: полноэкранный режим, «корпус телефона» по центру
  * и движок сцен внутри него.
  *
- * Иконки, обои и корпус лежат в APK, поэтому никаких разрешений
- * и чтения файлов телефона здесь нет.
+ * Иконки и обои лежат в APK, корпус рисуется движком, поэтому никаких
+ * разрешений и чтения файлов телефона здесь нет.
  */
 class MainActivity : Activity() {
 
@@ -37,16 +37,17 @@ class MainActivity : Activity() {
             setBackgroundColor(Theme.dark.backdrop)
             clipChildren = false
             setPadding(
+                (8f * density).toInt(),
                 (12f * density).toInt(),
-                (18f * density).toInt(),
+                (8f * density).toInt(),
                 (12f * density).toInt(),
-                (18f * density).toInt(),
             )
         }
 
         host = SceneHost(this).apply { theme = Theme.dark }
+        // Корпус рисуется сам (рамка, кнопки, камера) — картинка не нужна,
+        // и рамку видно на любом размере экрана.
         val frame = DeviceFrame(this)
-        frame.setFrameImage(AssetStore.phoneFrame(), AssetStore.frameScreenRect())
         frame.addView(
             host,
             FrameLayout.LayoutParams(

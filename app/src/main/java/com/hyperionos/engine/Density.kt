@@ -1,4 +1,4 @@
-package com.narezany.hyperion.engine
+package com.hyperionos.engine
 
 /**
  * Плотность экрана: единственное место, где dp и sp превращаются в пиксели.

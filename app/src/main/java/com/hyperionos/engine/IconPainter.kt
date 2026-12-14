@@ -1,10 +1,9 @@
-package com.narezany.hyperion.engine
+package com.hyperionos.engine
 
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.RectF
 import android.util.LruCache
-import kotlin.math.min
 
 /**
  * Рисует иконку приложения: картинку из ресурсов или цветную заглушку
@@ -101,8 +100,6 @@ object IconPainter {
                 )
             }
         }
-
-        painter.strokeRoundRect(rect, radius, min(density.dp(0.7f), size * 0.02f), 0x33FFFFFF)
         return result
     }
 

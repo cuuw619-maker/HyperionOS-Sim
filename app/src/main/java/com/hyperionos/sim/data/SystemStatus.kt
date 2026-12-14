@@ -1,10 +1,10 @@
-package com.narezany.hyperion.sim.data
+package com.hyperionos.sim.data
 
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
-import com.narezany.hyperion.engine.StatusState
+import com.hyperionos.engine.StatusState
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date

@@ -1,4 +1,4 @@
-package com.narezany.hyperion.engine
+package com.hyperionos.engine
 
 import android.content.Context
 import android.graphics.Canvas
@@ -29,6 +29,7 @@ class SceneHost @JvmOverloads constructor(
     private val stack = ArrayList<Scene>()
     private val ticker = Ticker(::onFrame)
     private var frameRequested = false
+    private var touchScene: Scene? = null
 
     private val clockHandler = Handler(Looper.getMainLooper())
     private val clockTick = object : Runnable {
@@ -45,12 +46,16 @@ class SceneHost @JvmOverloads constructor(
 
     /** Запускает сцену как корневую, сбрасывая стек. */
     fun start(root: Scene) {
+        touchScene = null
         for (scene in stack) scene.onDetach()
         stack.clear()
         attach(root)
     }
 
     fun push(scene: Scene) {
+        // Верхняя сцена уступает место: приложение начинает закрываться,
+        // а новое может открываться одновременно с ним.
+        stack.lastOrNull()?.onCovered()
         attach(scene)
     }
 
@@ -58,6 +63,7 @@ class SceneHost @JvmOverloads constructor(
         val target = scene ?: stack.lastOrNull() ?: return
         val index = stack.indexOf(target)
         if (index <= 0) return
+        if (touchScene === target) touchScene = null
         stack.removeAt(index)
         target.onDetach()
         requestFrame()
@@ -113,8 +119,31 @@ class SceneHost @JvmOverloads constructor(
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
-        val top = stack.lastOrNull() ?: return false
-        val consumed = top.onTouch(event)
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            touchScene = null
+            var index = stack.size - 1
+            while (index >= 0) {
+                if (stack[index].wantsTouch(event.x, event.y)) {
+                    touchScene = stack[index]
+                    break
+                }
+                index--
+            }
+            touchScene?.onTouch(event)
+            return touchScene != null
+        }
+
+        val scene = touchScene ?: return false
+        if (stack.indexOf(scene) < 0) {
+            touchScene = null
+            return false
+        }
+        val consumed = scene.onTouch(event)
+        if (event.actionMasked == MotionEvent.ACTION_UP ||
+            event.actionMasked == MotionEvent.ACTION_CANCEL
+        ) {
+            touchScene = null
+        }
         if (consumed) requestFrame()
         return consumed
     }

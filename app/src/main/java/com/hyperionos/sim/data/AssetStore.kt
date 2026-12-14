@@ -1,10 +1,9 @@
-package com.narezany.hyperion.sim.data
+package com.hyperionos.sim.data
 
 import android.content.Context
 import android.content.res.AssetManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.RectF
 import android.util.Log
 import android.util.LruCache
 import java.io.InputStream
@@ -14,23 +13,17 @@ import java.io.InputStream
  *
  *   assets/icons/<имя>.png   — иконки; из них же строится список приложений
  *   assets/wallpaper.jpg     — обои рабочего стола
- *   assets/frame.png         — корпус телефона
  *
- * Ничего не читается с телефона и не нужно разрешений: всё лежит в APK,
- * поэтому приложение одинаково выглядит на любом устройстве.
+ * Корпус телефона рисуется движком ([com.hyperionos.engine.DeviceFrame]),
+ * картинка для него не нужна. Ничего не читается с телефона и не нужно
+ * разрешений: всё лежит в APK, поэтому приложение одинаково выглядит
+ * на любом устройстве.
  */
 object AssetStore {
 
     private const val TAG = "HyperionAssets"
     private const val ICON_DIR = "icons"
     private const val WALLPAPER = "wallpaper.jpg"
-    private const val FRAME = "frame.png"
-
-    /**
-     * Область экрана внутри frame.png в долях картинки: найдена по самой
-     * картинке, чтобы корпус не приходилось угадывать на каждом запуске.
-     */
-    private val FRAME_SCREEN = RectF(0.0204f, 0.0107f, 0.9722f, 0.9902f)
 
     /** Порядок, в котором приложения попадают на рабочий стол. */
     private val PREFERRED = listOf(
@@ -59,8 +52,6 @@ object AssetStore {
     private var iconIndex: List<String>? = null
     private var wallpaperBitmap: Bitmap? = null
     private var wallpaperLoaded = false
-    private var frameBitmap: Bitmap? = null
-    private var frameLoaded = false
 
     /** Вызывается один раз на старте: дальше ресурсы берутся из APK. */
     fun init(context: Context) {
@@ -72,8 +63,6 @@ object AssetStore {
         iconIndex = null
         wallpaperBitmap = null
         wallpaperLoaded = false
-        frameBitmap = null
-        frameLoaded = false
     }
 
     // --- Приложения -----------------------------------------------------
@@ -123,16 +112,7 @@ object AssetStore {
     }
 
     // --- Корпус ---------------------------------------------------------
-
-    fun phoneFrame(): Bitmap? {
-        if (frameLoaded) return frameBitmap
-        frameLoaded = true
-        frameBitmap = decode(FRAME, 1400)
-        return frameBitmap
-    }
-
-    /** Где на frame.png находится экран: в долях картинки. */
-    fun frameScreenRect(): RectF = RectF(FRAME_SCREEN)
+    // Корпус целиком рисует DeviceFrame: картинка не нужна и не хранится.
 
     // --- Чтение из APK --------------------------------------------------
 
